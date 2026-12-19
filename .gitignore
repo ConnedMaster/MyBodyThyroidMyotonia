@@ -1,0 +1,22 @@
+# Personal medical samples / exports — never commit to public repo
+*.docx
+*.pdf
+
+# Dependencies & build output
+node_modules/
+dist/
+dist-ssr/
+coverage/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.local
+.vscode/*
+!.vscode/extensions.json
+.idea/
