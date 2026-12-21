@@ -1,7 +1,5 @@
 export interface Clock {
   now(): Date;
-  todayDateKey(): string;
-  currentTimeHHMM(): string;
   schedule(callback: () => void, delayMs: number): () => void;
 }
 
@@ -21,12 +19,6 @@ export function formatTimeHHMM(date: Date): string {
 export const systemClock: Clock = {
   now(): Date {
     return new Date();
-  },
-  todayDateKey(): string {
-    return formatDateKey(new Date());
-  },
-  currentTimeHHMM(): string {
-    return formatTimeHHMM(new Date());
   },
   schedule(callback: () => void, delayMs: number): () => void {
     const id = window.setTimeout(callback, delayMs);

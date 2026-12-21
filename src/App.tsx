@@ -12,7 +12,11 @@ import {
   type PersistenceRequester,
   type PersistenceStatus,
 } from './platform/storagePersistence';
-import { getDefaultLocalStore, type LocalStore } from './store/localStore';
+import {
+  createLocalStore,
+  getDefaultLocalStore,
+  type LocalStore,
+} from './store/localStore';
 import { HomeView } from './views/HomeView';
 import { SettingsView } from './views/SettingsView';
 import { TimelineView } from './views/TimelineView';
@@ -46,9 +50,14 @@ export function App({
   clock = systemClock,
   requestPersistence = requestPersistentStorage,
 }: AppProps) {
-  const [store] = useState<LocalStore>(
-    () => providedStore ?? getDefaultLocalStore(),
-  );
+  const [store] = useState<LocalStore>(() => {
+    if (providedStore) {
+      return providedStore;
+    }
+    return clock === systemClock
+      ? getDefaultLocalStore()
+      : createLocalStore({ clock });
+  });
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [presets, setPresets] = useState<Preset[]>([]);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
@@ -186,7 +195,8 @@ export function App({
               Clinical Report
             </h2>
             <p className="text-sm app-text-secondary">
-              Physician-scannable print-to-PDF reports arrive in Slice 3.
+              Date-bounded Clinical Reports for medical appointments will appear
+              here once configured.
             </p>
           </section>
         )}

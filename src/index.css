@@ -7,8 +7,6 @@
   --surface-page-dark: #0b1120;
   --surface-card-light: #ffffff;
   --surface-card-dark: #111c33;
-  --surface-muted-light: #f1f5f9;
-  --surface-muted-dark: #1e293b;
   --border-subtle-light: #cbd5e1;
   --border-subtle-dark: #334155;
   --text-primary-light: #0f172a;
@@ -20,7 +18,6 @@
 
   --surface-page: var(--surface-page-light);
   --surface-card: var(--surface-card-light);
-  --surface-muted: var(--surface-muted-light);
   --border-subtle: var(--border-subtle-light);
   --text-primary: var(--text-primary-light);
   --text-secondary: var(--text-secondary-light);
@@ -29,7 +26,6 @@
   @media (prefers-color-scheme: dark) {
     --surface-page: var(--surface-page-dark);
     --surface-card: var(--surface-card-dark);
-    --surface-muted: var(--surface-muted-dark);
     --border-subtle: var(--border-subtle-dark);
     --text-primary: var(--text-primary-dark);
     --text-secondary: var(--text-secondary-dark);
@@ -39,7 +35,6 @@
   @supports (color: light-dark(white, black)) {
     --surface-page: light-dark(var(--surface-page-light), var(--surface-page-dark));
     --surface-card: light-dark(var(--surface-card-light), var(--surface-card-dark));
-    --surface-muted: light-dark(var(--surface-muted-light), var(--surface-muted-dark));
     --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
     --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
     --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
@@ -60,10 +55,6 @@ body {
 .app-surface-card {
   background-color: var(--surface-card);
   border-color: var(--border-subtle);
-}
-
-.app-surface-muted {
-  background-color: var(--surface-muted);
 }
 
 .app-text-secondary {

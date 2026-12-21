@@ -1,5 +1,5 @@
-import { SeverityBadge } from '../components/SeverityBadge';
-import { SEVERITY_DISPLAY, type Episode } from '../domain/types';
+import { SEVERITY_DISPLAY, SeverityBadge } from '../components/SeverityBadge';
+import { formatBodyRegions, type Episode } from '../domain/types';
 
 interface TimelineViewProps {
   episodes: Episode[];
@@ -29,9 +29,7 @@ export function TimelineView({ episodes, isLoading }: TimelineViewProps) {
         <ul className="space-y-3">
           {episodes.map((episode) => {
             const accent = SEVERITY_DISPLAY[episode.severity].accentClasses;
-            const regions = episode.bodyRegions
-              .map((item) => item.region)
-              .join(', ');
+            const regions = formatBodyRegions(episode.bodyRegions);
             const heading =
               episode.presetLabel ??
               (regions.length > 0 ? regions : 'Episode');

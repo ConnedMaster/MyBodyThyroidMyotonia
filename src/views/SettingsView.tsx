@@ -21,12 +21,12 @@ const PERSISTENCE_DISPLAY: Record<
   denied: {
     heading: 'Standard browser storage active',
     detail:
-      'Safari may clear unused web data after 7 days unless you install this app to your Home Screen and export periodic Backups.',
+      'Safari may clear unused web data after 7 days unless you install this app to your Home Screen.',
   },
   unsupported: {
     heading: 'Persistent storage request unavailable',
     detail:
-      'Your browser did not expose persistent storage controls. Install to your Home Screen on iOS and export periodic Backups.',
+      'Your browser did not expose persistent storage controls. Install this app to your iOS Home Screen for better offline retention.',
   },
 };
 
@@ -82,8 +82,8 @@ export function SettingsView({ persistenceStatus }: SettingsViewProps) {
             <span className="font-semibold">Add</span>.
           </li>
           <li>
-            Launch <span className="font-semibold">MyBodyLog</span> directly
-            from your Home Screen when recording Episodes.
+            Launch the installed app directly from your Home Screen when
+            recording Episodes.
           </li>
         </ol>
       </article>

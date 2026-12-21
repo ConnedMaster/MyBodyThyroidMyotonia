@@ -1,5 +1,5 @@
-import { SeverityBadge } from '../components/SeverityBadge';
-import { SEVERITY_DISPLAY, type Preset } from '../domain/types';
+import { SEVERITY_DISPLAY, SeverityBadge } from '../components/SeverityBadge';
+import { formatBodyRegions, type Preset } from '../domain/types';
 
 interface HomeViewProps {
   presets: Preset[];
@@ -30,9 +30,8 @@ export function HomeView({
           {presets.map((preset) => {
             const accent = SEVERITY_DISPLAY[preset.defaultSeverity].accentClasses;
             const regionText =
-              preset.defaultBodyRegions.length > 0
-                ? preset.defaultBodyRegions.map((item) => item.region).join(', ')
-                : 'Recovery / check-in';
+              formatBodyRegions(preset.defaultBodyRegions) ||
+              'Recovery / check-in';
             return (
               <button
                 key={preset.id}

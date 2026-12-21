@@ -42,6 +42,8 @@ export function DraftUndoToast({
   };
 
   useEffect(() => {
+    isFocusedRef.current = false;
+
     if (!toast) {
       cancelTimerRef.current?.();
       cancelTimerRef.current = null;
@@ -71,6 +73,7 @@ export function DraftUndoToast({
     return () => {
       cancelTimerRef.current?.();
       cancelTimerRef.current = null;
+      isFocusedRef.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toast?.episodeId, clock, durationMs]);

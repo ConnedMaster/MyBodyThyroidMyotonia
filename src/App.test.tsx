@@ -20,9 +20,10 @@ afterEach(async () => {
 });
 
 describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draft capture', () => {
-  it('boots with 4-tab navigation, seeds 6 starter Presets once without duplicating on reload, leaves Body Profile empty, and requests persistent storage without blocking', async () => {
+  it('boots with 4-tab navigation, seeds 6 starter Presets and all starter vocabularies once without duplicating on reload, leaves Body Profile empty, and does not block on persistence request', async () => {
     const { store, clock, dbName } = createTestStore();
-    const requestPersistence = vi.fn().mockResolvedValue('granted');
+    // Never-resolving promise proves persistent storage request never blocks initial rendering
+    const requestPersistence = vi.fn(() => new Promise<never>(() => {}));
 
     const { unmount } = render(
       <App store={store} clock={clock} requestPersistence={requestPersistence} />,
@@ -65,10 +66,14 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
 
     const vocab = await store.getVocabulary();
     expect(vocab.bodyRegions).toHaveLength(10);
+    expect(vocab.environmentPlaces).toContain('Classroom');
+    expect(vocab.environmentExposures).toContain('Direct A/C');
+    expect(vocab.triggers).toContain('Cold Liquids');
+    expect(vocab.functionalImpacts).toContain('Slow Walking');
     expect(vocab.helpfulDietaryFactors).toContain('Selenium-rich');
     expect(vocab.cautionDietaryFactors).toContain('High Carbs');
 
-    // Simulate app reload against the same IndexedDB database
+    // Simulate reload against the same IndexedDB database
     unmount();
     const reloadedStore = createLocalStore({ dbName, clock });
     activeStores.push(reloadedStore);
@@ -77,7 +82,7 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
       <App
         store={reloadedStore}
         clock={clock}
-        requestPersistence={requestPersistence}
+        requestPersistence={vi.fn().mockResolvedValue('granted')}
       />,
     );
 
@@ -85,6 +90,8 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
       await screen.findByRole('button', { name: /weakened legs/i }),
     ).toBeInTheDocument();
     expect(await reloadedStore.listPresets()).toHaveLength(6);
+    expect(await reloadedStore.getVocabulary()).toEqual(vocab);
+    expect(await reloadedStore.listBodyProfile()).toEqual([]);
 
     const user = userEvent.setup();
     await user.click(
@@ -171,7 +178,7 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
     expect(within(items[1]).getByText(/15:30/)).toBeInTheDocument();
   });
 
-  it('shows a 5-second Undo toast after Preset tap and deletes the Draft when Undo is tapped within 5 seconds', async () => {
+  it('shows a 5-second Undo toast after Preset tap, deletes the Draft on Undo, and still auto-dismisses subsequent toasts at 5 seconds', async () => {
     const clock = createFakeClock('2026-11-10T07:30:00');
     const { store } = createTestStore(clock);
     const requestPersistence = vi.fn().mockResolvedValue('granted');
@@ -195,7 +202,6 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
     const undoButton = within(notifications).getByRole('button', {
       name: /undo/i,
     });
-    // Toast must not steal focus away from the trigger button
     expect(presetButton).toHaveFocus();
 
     act(() => {
@@ -214,32 +220,10 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
     });
     expect(await store.listEpisodes()).toHaveLength(0);
 
+    // Capturing a second Preset after clicking Undo must still auto-dismiss at 5s
     await user.click(
-      within(screen.getByRole('navigation', { name: /primary/i })).getByRole(
-        'button',
-        { name: /timeline/i },
-      ),
+      screen.getByRole('button', { name: /eyelids \/ face stuck/i }),
     );
-    expect(screen.getByText(/no episodes recorded yet/i)).toBeInTheDocument();
-  });
-
-  it('auto-dismisses the Undo toast after 5 seconds while keeping the Draft Episode persisted', async () => {
-    const clock = createFakeClock('2026-11-10T13:00:00');
-    const { store } = createTestStore(clock);
-    const requestPersistence = vi.fn().mockResolvedValue('granted');
-    const user = userEvent.setup();
-
-    render(
-      <App store={store} clock={clock} requestPersistence={requestPersistence} />,
-    );
-
-    await user.click(
-      await screen.findByRole('button', { name: /eyelids \/ face stuck/i }),
-    );
-
-    const notifications = screen.getByRole('region', {
-      name: /notifications/i,
-    });
     expect(
       await within(notifications).findByRole('button', { name: /undo/i }),
     ).toBeInTheDocument();
@@ -247,7 +231,6 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
     act(() => {
       clock.advanceBy(5000);
     });
-
     expect(
       within(notifications).queryByRole('button', { name: /undo/i }),
     ).not.toBeInTheDocument();
@@ -295,12 +278,31 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
     ).toBeInTheDocument();
   });
 
-  it('surfaces a visible inline error alert when an IndexedDB write fails instead of silently dropping the Draft', async () => {
+  it('surfaces a visible inline error alert when IndexedDB fails to open or write instead of silently dropping entries', async () => {
     const { store, clock } = createTestStore();
-    const requestPersistence = vi.fn().mockResolvedValue('denied');
     const user = userEvent.setup();
 
-    const failingStore: LocalStore = {
+    const failingOpenStore: LocalStore = {
+      ...store,
+      initialize: vi
+        .fn()
+        .mockRejectedValue(new Error('IndexedDB is disabled in private mode')),
+    };
+
+    const { unmount } = render(
+      <App
+        store={failingOpenStore}
+        clock={clock}
+        requestPersistence={vi.fn().mockRejectedValue(new Error('unavailable'))}
+      />,
+    );
+
+    const openAlert = await screen.findByRole('alert');
+    expect(openAlert).toHaveTextContent(/could not load local records/i);
+    expect(openAlert).toHaveTextContent(/disabled in private mode/i);
+    unmount();
+
+    const failingWriteStore: LocalStore = {
       ...store,
       createDraftFromPreset: vi
         .fn()
@@ -309,9 +311,9 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
 
     render(
       <App
-        store={failingStore}
+        store={failingWriteStore}
         clock={clock}
-        requestPersistence={requestPersistence}
+        requestPersistence={vi.fn().mockResolvedValue('denied')}
       />,
     );
 
@@ -319,9 +321,9 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
       await screen.findByRole('button', { name: /weakened legs/i }),
     );
 
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/could not save/i);
-    expect(alert).toHaveTextContent(/storage is full/i);
+    const writeAlert = await screen.findByRole('alert');
+    expect(writeAlert).toHaveTextContent(/could not save/i);
+    expect(writeAlert).toHaveTextContent(/storage is full/i);
 
     const notifications = screen.getByRole('region', {
       name: /notifications/i,
@@ -330,7 +332,9 @@ describe('MyBodyThyroidMyotonia — App shell, Local Store & one-tap Preset Draf
       within(notifications).queryByRole('button', { name: /undo/i }),
     ).not.toBeInTheDocument();
 
-    await user.click(within(alert).getByRole('button', { name: /dismiss/i }));
+    await user.click(
+      within(writeAlert).getByRole('button', { name: /dismiss/i }),
+    );
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

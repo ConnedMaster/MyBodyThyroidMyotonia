@@ -1,5 +1,4 @@
 import type { Clock } from '../domain/clock';
-import { formatDateKey, formatTimeHHMM } from '../domain/clock';
 
 interface ScheduledTask {
   id: number;
@@ -20,12 +19,6 @@ export function createFakeClock(initialIso = '2026-11-09T15:30:00'): FakeClock {
   return {
     now(): Date {
       return new Date(currentMs);
-    },
-    todayDateKey(): string {
-      return formatDateKey(new Date(currentMs));
-    },
-    currentTimeHHMM(): string {
-      return formatTimeHHMM(new Date(currentMs));
     },
     schedule(callback: () => void, delayMs: number): () => void {
       const id = nextTaskId++;

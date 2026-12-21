@@ -1,11 +1,17 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { Clock } from '../domain/clock';
-import { systemClock } from '../domain/clock';
+import {
+  formatDateKey,
+  formatTimeHHMM,
+  systemClock,
+  type Clock,
+} from '../domain/clock';
 import { STARTER_PRESETS, STARTER_VOCABULARY } from '../domain/defaults';
 import type {
   AppMetadata,
   BodyProfileEntry,
+  Environment,
   Episode,
+  EpisodeBodyRegion,
   Preset,
   VocabularySettings,
 } from '../domain/types';
@@ -37,7 +43,6 @@ export interface LocalStore {
   getVocabulary(): Promise<VocabularySettings>;
   createDraftFromPreset(presetId: string): Promise<Episode>;
   deleteEpisode(episodeId: string): Promise<void>;
-  close(): void;
   destroy(): Promise<void>;
 }
 
@@ -47,17 +52,28 @@ export interface CreateLocalStoreOptions {
   generateId?: () => string;
 }
 
+function cloneBodyRegions(regions: EpisodeBodyRegion[]): EpisodeBodyRegion[] {
+  return regions.map((item) => ({ ...item }));
+}
+
+function cloneEnvironment(
+  environment: Environment | undefined,
+): Environment | undefined {
+  if (!environment) {
+    return undefined;
+  }
+  return {
+    ...environment,
+    exposures: [...environment.exposures],
+  };
+}
+
 function clonePreset(preset: Preset): Preset {
   return {
     ...preset,
-    defaultBodyRegions: preset.defaultBodyRegions.map((item) => ({ ...item })),
+    defaultBodyRegions: cloneBodyRegions(preset.defaultBodyRegions),
     defaultTriggers: [...preset.defaultTriggers],
-    defaultEnvironment: preset.defaultEnvironment
-      ? {
-          ...preset.defaultEnvironment,
-          exposures: [...preset.defaultEnvironment.exposures],
-        }
-      : undefined,
+    defaultEnvironment: cloneEnvironment(preset.defaultEnvironment),
   };
 }
 
@@ -132,7 +148,10 @@ export function createLocalStore(
 
     async getVocabulary(): Promise<VocabularySettings> {
       const saved = await db.vocabulary.get('default');
-      return saved ?? cloneVocabulary(STARTER_VOCABULARY);
+      if (!saved) {
+        throw new Error('Vocabulary settings have not been initialized.');
+      }
+      return saved;
     },
 
     async createDraftFromPreset(presetId: string): Promise<Episode> {
@@ -142,35 +161,31 @@ export function createLocalStore(
           throw new Error(`Preset "${presetId}" was not found.`);
         }
 
-        const nowIso = clock.now().toISOString();
+        const now = clock.now();
+        const nowIso = now.toISOString();
         const draft: Episode = {
           id: generateId(),
           createdAt: nowIso,
           updatedAt: nowIso,
           isDraft: true,
           presetLabel: preset.label,
-          date: clock.todayDateKey(),
+          date: formatDateKey(now),
           timeMode: 'exact',
-          startTime: clock.currentTimeHHMM(),
+          startTime: formatTimeHHMM(now),
           durationMode: preset.defaultDurationMode,
           durationLabel: preset.defaultDurationLabel,
           isOngoing: preset.defaultDurationMode === 'ongoing',
           severity: preset.defaultSeverity,
           progression: preset.defaultProgression,
-          bodyRegions: preset.defaultBodyRegions.map((item) => ({ ...item })),
-          environment: preset.defaultEnvironment
-            ? {
-                ...preset.defaultEnvironment,
-                exposures: [...preset.defaultEnvironment.exposures],
-              }
-            : undefined,
+          bodyRegions: cloneBodyRegions(preset.defaultBodyRegions),
+          environment: cloneEnvironment(preset.defaultEnvironment),
           triggers: [...preset.defaultTriggers],
           functionalImpacts: [],
           dietaryFactors: [],
           recovery: preset.defaultRecoveryLevel
             ? { level: preset.defaultRecoveryLevel }
             : undefined,
-          rescueMeds: [],
+          rescueMedications: [],
         };
 
         await db.episodes.add(draft);
@@ -186,10 +201,6 @@ export function createLocalStore(
           lastModifiedAt: clock.now().toISOString(),
         });
       });
-    },
-
-    close(): void {
-      db.close();
     },
 
     async destroy(): Promise<void> {
