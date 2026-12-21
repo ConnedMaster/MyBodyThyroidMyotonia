@@ -1,0 +1,243 @@
+import { Clock3, FileText, Home, Settings } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  DraftUndoToast,
+  type UndoToastItem,
+} from './components/DraftUndoToast';
+import { StorageErrorBanner } from './components/StorageErrorBanner';
+import { systemClock, type Clock } from './domain/clock';
+import type { Episode, Preset } from './domain/types';
+import {
+  requestPersistentStorage,
+  type PersistenceRequester,
+  type PersistenceStatus,
+} from './platform/storagePersistence';
+import { getDefaultLocalStore, type LocalStore } from './store/localStore';
+import { HomeView } from './views/HomeView';
+import { SettingsView } from './views/SettingsView';
+import { TimelineView } from './views/TimelineView';
+
+type TabId = 'home' | 'timeline' | 'report' | 'settings';
+
+const UNDO_WINDOW_MS = 5000;
+
+const NAV_TABS: Array<{ id: TabId; label: string; icon: typeof Home }> = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'timeline', label: 'Timeline', icon: Clock3 },
+  { id: 'report', label: 'Clinical Report', icon: FileText },
+  { id: 'settings', label: 'Settings & Data', icon: Settings },
+];
+
+function describeError(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return 'Unexpected local storage error.';
+}
+
+export interface AppProps {
+  store?: LocalStore;
+  clock?: Clock;
+  requestPersistence?: PersistenceRequester;
+}
+
+export function App({
+  store: providedStore,
+  clock = systemClock,
+  requestPersistence = requestPersistentStorage,
+}: AppProps) {
+  const [store] = useState<LocalStore>(
+    () => providedStore ?? getDefaultLocalStore(),
+  );
+  const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [episodes, setEpisodes] = useState<Episode[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [persistenceStatus, setPersistenceStatus] =
+    useState<PersistenceStatus>('pending');
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [undoToast, setUndoToast] = useState<UndoToastItem | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void requestPersistence()
+      .then((status) => {
+        if (!cancelled) {
+          setPersistenceStatus(status);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPersistenceStatus('unsupported');
+        }
+      });
+
+    async function load() {
+      try {
+        await store.initialize();
+        const [loadedPresets, loadedEpisodes] = await Promise.all([
+          store.listPresets(),
+          store.listEpisodes(),
+        ]);
+        if (!cancelled) {
+          setPresets(loadedPresets);
+          setEpisodes(loadedEpisodes);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setStorageError(
+            `Could not load local records: ${describeError(error)}`,
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [store, requestPersistence]);
+
+  const handleCapturePreset = useCallback(
+    async (presetId: string) => {
+      try {
+        setStorageError(null);
+        const draft = await store.createDraftFromPreset(presetId);
+        const updatedEpisodes = await store.listEpisodes();
+        setEpisodes(updatedEpisodes);
+        setUndoToast({
+          episodeId: draft.id,
+          label: draft.presetLabel ?? 'Episode',
+        });
+      } catch (error) {
+        setUndoToast(null);
+        setStorageError(
+          `Could not save Draft Episode to local storage: ${describeError(error)}`,
+        );
+      }
+    },
+    [store],
+  );
+
+  const handleUndoDraft = useCallback(
+    async (episodeId: string) => {
+      try {
+        setStorageError(null);
+        await store.deleteEpisode(episodeId);
+        const updatedEpisodes = await store.listEpisodes();
+        setEpisodes(updatedEpisodes);
+        setUndoToast(null);
+      } catch (error) {
+        setStorageError(
+          `Could not undo Draft Episode in local storage: ${describeError(error)}`,
+        );
+      }
+    },
+    [store],
+  );
+
+  const handleDismissToast = useCallback(() => {
+    setUndoToast(null);
+  }, []);
+
+  return (
+    <div className="min-h-dvh flex flex-col">
+      <header className="sticky top-0 z-10 border-b app-surface-card px-4 py-3">
+        <div className="mx-auto max-w-2xl">
+          <h1 className="text-lg font-bold tracking-tight">
+            MyBodyThyroidMyotonia
+          </h1>
+          <p className="text-xs app-text-secondary">
+            Local-only thyroid &amp; myotonia tracker
+          </p>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-2xl flex-1 px-4 pt-4 pb-28">
+        {storageError && (
+          <StorageErrorBanner
+            message={storageError}
+            onDismiss={() => setStorageError(null)}
+          />
+        )}
+
+        {activeTab === 'home' && (
+          <HomeView
+            presets={presets}
+            isLoading={isLoading}
+            onCapturePreset={(presetId) => {
+              void handleCapturePreset(presetId);
+            }}
+          />
+        )}
+
+        {activeTab === 'timeline' && (
+          <TimelineView episodes={episodes} isLoading={isLoading} />
+        )}
+
+        {activeTab === 'report' && (
+          <section aria-labelledby="report-heading" className="space-y-2">
+            <h2 id="report-heading" className="text-base font-semibold">
+              Clinical Report
+            </h2>
+            <p className="text-sm app-text-secondary">
+              Physician-scannable print-to-PDF reports arrive in Slice 3.
+            </p>
+          </section>
+        )}
+
+        {activeTab === 'settings' && (
+          <SettingsView persistenceStatus={persistenceStatus} />
+        )}
+      </main>
+
+      <DraftUndoToast
+        toast={undoToast}
+        clock={clock}
+        durationMs={UNDO_WINDOW_MS}
+        onUndo={(episodeId) => {
+          void handleUndoDraft(episodeId);
+        }}
+        onDismiss={handleDismissToast}
+      />
+
+      <nav
+        aria-label="Primary"
+        className="fixed inset-x-0 bottom-0 z-20 border-t app-surface-card pb-safe"
+      >
+        <div className="mx-auto grid max-w-2xl grid-cols-4">
+          {NAV_TABS.map(({ id, label, icon: Icon }) => {
+            const isActive = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => setActiveTab(id)}
+                className={`relative flex min-h-14 cursor-pointer flex-col items-center justify-center gap-1 px-1 py-2 text-xs transition focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-teal-600 ${
+                  isActive
+                    ? 'font-bold text-teal-700 dark:text-teal-300'
+                    : 'font-medium app-text-secondary'
+                }`}
+              >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-3 top-0 h-1 rounded-b-full bg-teal-700 dark:bg-teal-300"
+                  />
+                )}
+                <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
+                <span className="truncate">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}
