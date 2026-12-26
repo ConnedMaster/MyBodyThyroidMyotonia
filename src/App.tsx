@@ -4,9 +4,11 @@ import {
   DraftUndoToast,
   type UndoToastItem,
 } from './components/DraftUndoToast';
+import { EpisodeEditorDialog } from './components/EpisodeEditorDialog';
 import { StorageErrorBanner } from './components/StorageErrorBanner';
 import { systemClock, type Clock } from './domain/clock';
-import type { Episode, Preset } from './domain/types';
+import type { EpisodeDetailsInput } from './domain/episodes';
+import type { Episode, Preset, VocabularySettings } from './domain/types';
 import {
   requestPersistentStorage,
   type PersistenceRequester,
@@ -39,6 +41,11 @@ function describeError(error: unknown): string {
   return 'Unexpected local storage error.';
 }
 
+type EditorState =
+  | { mode: 'create' }
+  | { mode: 'edit'; episode: Episode }
+  | null;
+
 export interface AppProps {
   store?: LocalStore;
   clock?: Clock;
@@ -61,11 +68,14 @@ export function App({
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [presets, setPresets] = useState<Preset[]>([]);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
+  const [vocabulary, setVocabulary] = useState<VocabularySettings | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [persistenceStatus, setPersistenceStatus] =
     useState<PersistenceStatus>('pending');
   const [storageError, setStorageError] = useState<string | null>(null);
   const [undoToast, setUndoToast] = useState<UndoToastItem | null>(null);
+  const [editorState, setEditorState] = useState<EditorState>(null);
+  const [editorError, setEditorError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -85,13 +95,16 @@ export function App({
     async function load() {
       try {
         await store.initialize();
-        const [loadedPresets, loadedEpisodes] = await Promise.all([
-          store.listPresets(),
-          store.listEpisodes(),
-        ]);
+        const [loadedPresets, loadedEpisodes, loadedVocabulary] =
+          await Promise.all([
+            store.listPresets(),
+            store.listEpisodes(),
+            store.getVocabulary(),
+          ]);
         if (!cancelled) {
           setPresets(loadedPresets);
           setEpisodes(loadedEpisodes);
+          setVocabulary(loadedVocabulary);
         }
       } catch (error) {
         if (!cancelled) {
@@ -154,6 +167,87 @@ export function App({
     setUndoToast(null);
   }, []);
 
+  const handleOpenCreateEditor = useCallback(() => {
+    setEditorError(null);
+    setEditorState({ mode: 'create' });
+  }, []);
+
+  const handleOpenEditEditor = useCallback((episode: Episode) => {
+    setEditorError(null);
+    setEditorState({ mode: 'edit', episode });
+  }, []);
+
+  const handleCloseEditor = useCallback(() => {
+    setEditorError(null);
+    setEditorState(null);
+  }, []);
+
+  const handleSaveEpisode = useCallback(
+    async (input: EpisodeDetailsInput) => {
+      if (!editorState) {
+        return;
+      }
+      try {
+        setEditorError(null);
+        if (editorState.mode === 'create') {
+          await store.createEpisode(input);
+        } else {
+          await store.updateEpisode(editorState.episode.id, input);
+          setUndoToast((current) =>
+            current?.episodeId === editorState.episode.id ? null : current,
+          );
+        }
+        const updatedEpisodes = await store.listEpisodes();
+        setEpisodes(updatedEpisodes);
+        setEditorState(null);
+      } catch (error) {
+        setEditorError(
+          `Could not save Episode to local storage: ${describeError(error)}`,
+        );
+      }
+    },
+    [editorState, store],
+  );
+
+  const handleMarkReviewed = useCallback(
+    async (episodeId: string) => {
+      try {
+        setStorageError(null);
+        await store.markEpisodeReviewed(episodeId);
+        const updatedEpisodes = await store.listEpisodes();
+        setEpisodes(updatedEpisodes);
+        setUndoToast((current) =>
+          current?.episodeId === episodeId ? null : current,
+        );
+      } catch (error) {
+        setStorageError(
+          `Could not mark Draft Episode reviewed: ${describeError(error)}`,
+        );
+      }
+    },
+    [store],
+  );
+
+  const handleDeleteEpisode = useCallback(
+    async (episodeId: string) => {
+      try {
+        setEditorError(null);
+        await store.deleteEpisode(episodeId);
+        const updatedEpisodes = await store.listEpisodes();
+        setEpisodes(updatedEpisodes);
+        setUndoToast((current) =>
+          current?.episodeId === episodeId ? null : current,
+        );
+        setEditorState(null);
+      } catch (error) {
+        setEditorError(
+          `Could not delete Episode from local storage: ${describeError(error)}`,
+        );
+      }
+    },
+    [store],
+  );
+
   return (
     <div className="min-h-dvh flex flex-col">
       <header className="sticky top-0 z-10 border-b app-surface-card px-4 py-3">
@@ -179,14 +273,23 @@ export function App({
           <HomeView
             presets={presets}
             isLoading={isLoading}
+            canCreateDetailed={Boolean(vocabulary)}
             onCapturePreset={(presetId) => {
               void handleCapturePreset(presetId);
             }}
+            onCreateDetailedEpisode={handleOpenCreateEditor}
           />
         )}
 
         {activeTab === 'timeline' && (
-          <TimelineView episodes={episodes} isLoading={isLoading} />
+          <TimelineView
+            episodes={episodes}
+            isLoading={isLoading}
+            onEditEpisode={handleOpenEditEditor}
+            onMarkReviewed={(episodeId) => {
+              void handleMarkReviewed(episodeId);
+            }}
+          />
         )}
 
         {activeTab === 'report' && (
@@ -205,6 +308,27 @@ export function App({
           <SettingsView persistenceStatus={persistenceStatus} />
         )}
       </main>
+
+      {editorState && vocabulary && (
+        <EpisodeEditorDialog
+          key={
+            editorState.mode === 'create'
+              ? 'create-episode'
+              : `edit-${editorState.episode.id}`
+          }
+          mode={editorState.mode}
+          episode={editorState.mode === 'edit' ? editorState.episode : undefined}
+          vocabulary={vocabulary}
+          clock={clock}
+          saveError={editorError}
+          onClearError={() => setEditorError(null)}
+          onSave={handleSaveEpisode}
+          onDelete={
+            editorState.mode === 'edit' ? handleDeleteEpisode : undefined
+          }
+          onClose={handleCloseEditor}
+        />
+      )}
 
       <DraftUndoToast
         toast={undoToast}

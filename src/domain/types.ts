@@ -136,6 +136,16 @@ export interface AppMetadata {
   lastBackupAt?: string;
 }
 
+export const BODY_SIDE_LABELS: Record<BodySide, string> = {
+  left: 'Left',
+  right: 'Right',
+  both: 'Both',
+};
+
 export function formatBodyRegions(regions: EpisodeBodyRegion[]): string {
-  return regions.map((item) => item.region).join(', ');
+  return regions
+    .map((item) =>
+      item.side ? `${item.region} (${BODY_SIDE_LABELS[item.side]})` : item.region,
+    )
+    .join(', ');
 }

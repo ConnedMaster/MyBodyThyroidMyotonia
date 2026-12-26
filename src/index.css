@@ -65,6 +65,29 @@ body {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+.pt-safe {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgb(15 23 42 / 0.55);
+}
+
+dialog.episode-editor-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.confirm-dialog[open] {
+  display: block;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .toast-card {
     transition:

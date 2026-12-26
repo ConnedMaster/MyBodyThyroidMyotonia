@@ -6,13 +6,20 @@ import {
   type Clock,
 } from '../domain/clock';
 import { STARTER_PRESETS, STARTER_VOCABULARY } from '../domain/defaults';
+import {
+  compareEpisodesReverseChronological,
+  normalizeEpisodeDetailsInput,
+  type EpisodeDetailsInput,
+} from '../domain/episodes';
 import type {
   AppMetadata,
   BodyProfileEntry,
+  DietaryFactor,
   Environment,
   Episode,
   EpisodeBodyRegion,
   Preset,
+  Recovery,
   VocabularySettings,
 } from '../domain/types';
 
@@ -42,6 +49,12 @@ export interface LocalStore {
   listBodyProfile(): Promise<BodyProfileEntry[]>;
   getVocabulary(): Promise<VocabularySettings>;
   createDraftFromPreset(presetId: string): Promise<Episode>;
+  createEpisode(input: EpisodeDetailsInput): Promise<Episode>;
+  updateEpisode(
+    episodeId: string,
+    input: EpisodeDetailsInput,
+  ): Promise<Episode>;
+  markEpisodeReviewed(episodeId: string): Promise<Episode>;
   deleteEpisode(episodeId: string): Promise<void>;
   destroy(): Promise<void>;
 }
@@ -68,6 +81,25 @@ function cloneEnvironment(
   };
 }
 
+function cloneDietaryFactors(factors: DietaryFactor[]): DietaryFactor[] {
+  return factors.map((item) => ({ ...item }));
+}
+
+function cloneRecovery(recovery: Recovery | undefined): Recovery | undefined {
+  if (!recovery) {
+    return undefined;
+  }
+  const cloned: Recovery = { level: recovery.level };
+  const environment = cloneEnvironment(recovery.environment);
+  if (environment) {
+    cloned.environment = environment;
+  }
+  if (recovery.notes !== undefined) {
+    cloned.notes = recovery.notes;
+  }
+  return cloned;
+}
+
 function clonePreset(preset: Preset): Preset {
   return {
     ...preset,
@@ -90,16 +122,26 @@ function cloneVocabulary(vocab: VocabularySettings): VocabularySettings {
   };
 }
 
-function compareEpisodesReverseChronological(a: Episode, b: Episode): number {
-  if (a.date !== b.date) {
-    return b.date.localeCompare(a.date);
+function cloneNormalizedDetails(
+  input: EpisodeDetailsInput,
+): EpisodeDetailsInput {
+  const normalized = normalizeEpisodeDetailsInput(input);
+  const cloned: EpisodeDetailsInput = {
+    ...normalized,
+    bodyRegions: cloneBodyRegions(normalized.bodyRegions),
+    triggers: [...normalized.triggers],
+    functionalImpacts: [...normalized.functionalImpacts],
+    dietaryFactors: cloneDietaryFactors(normalized.dietaryFactors),
+  };
+  const environment = cloneEnvironment(normalized.environment);
+  if (environment) {
+    cloned.environment = environment;
   }
-  const timeA = a.startTime ?? '';
-  const timeB = b.startTime ?? '';
-  if (timeA !== timeB) {
-    return timeB.localeCompare(timeA);
+  const recovery = cloneRecovery(normalized.recovery);
+  if (recovery) {
+    cloned.recovery = recovery;
   }
-  return b.createdAt.localeCompare(a.createdAt);
+  return cloned;
 }
 
 export function createLocalStore(
@@ -191,6 +233,79 @@ export function createLocalStore(
         await db.episodes.add(draft);
         await db.metadata.update('app', { lastModifiedAt: nowIso });
         return draft;
+      });
+    },
+
+    async createEpisode(input: EpisodeDetailsInput): Promise<Episode> {
+      return db.transaction('rw', [db.episodes, db.metadata], async () => {
+        const nowIso = clock.now().toISOString();
+        const details = cloneNormalizedDetails(input);
+        const episode: Episode = {
+          id: generateId(),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          isDraft: false,
+          durationMode: 'milestone',
+          isOngoing: false,
+          rescueMedications: [],
+          ...details,
+        };
+
+        await db.episodes.add(episode);
+        await db.metadata.update('app', { lastModifiedAt: nowIso });
+        return episode;
+      });
+    },
+
+    async updateEpisode(
+      episodeId: string,
+      input: EpisodeDetailsInput,
+    ): Promise<Episode> {
+      return db.transaction('rw', [db.episodes, db.metadata], async () => {
+        const existing = await db.episodes.get(episodeId);
+        if (!existing) {
+          throw new Error(`Episode "${episodeId}" was not found.`);
+        }
+
+        const nowIso = clock.now().toISOString();
+        const details = cloneNormalizedDetails(input);
+        const updated: Episode = {
+          id: existing.id,
+          createdAt: existing.createdAt,
+          updatedAt: nowIso,
+          isDraft: false,
+          presetLabel: existing.presetLabel,
+          durationMode: existing.durationMode,
+          durationLabel: existing.durationLabel,
+          isOngoing: existing.isOngoing,
+          endedAt: existing.endedAt,
+          rescueMedications: existing.rescueMedications.map((med) => ({ ...med })),
+          ...details,
+        };
+
+        await db.episodes.put(updated);
+        await db.metadata.update('app', { lastModifiedAt: nowIso });
+        return updated;
+      });
+    },
+
+    async markEpisodeReviewed(episodeId: string): Promise<Episode> {
+      return db.transaction('rw', [db.episodes, db.metadata], async () => {
+        const existing = await db.episodes.get(episodeId);
+        if (!existing) {
+          throw new Error(`Episode "${episodeId}" was not found.`);
+        }
+
+        const nowIso = clock.now().toISOString();
+        const reviewed: Episode = {
+          ...existing,
+          isDraft: false,
+          updatedAt: nowIso,
+        };
+
+        await db.episodes.put(reviewed);
+        await db.metadata.update('app', { lastModifiedAt: nowIso });
+        return reviewed;
       });
     },
 

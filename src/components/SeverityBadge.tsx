@@ -50,7 +50,8 @@ export function SeverityBadge({ severity }: SeverityBadgeProps) {
     <span
       className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-wide ${badgeClasses}`}
     >
-      {label}
+      <span className="sr-only">Severity: </span>
+      <span>{label}</span>
     </span>
   );
 }
