@@ -1,17 +1,26 @@
 import { ShieldCheck, Smartphone } from 'lucide-react';
+import { SettingsBodyProfileSection } from '../components/SettingsBodyProfileSection';
 import { SettingsPresetsSection } from '../components/SettingsPresetsSection';
 import { SettingsVocabularySection } from '../components/SettingsVocabularySection';
-import type { Preset, VocabularySettings } from '../domain/types';
+import type {
+  BodyProfileEntry,
+  Preset,
+  VocabularySettings,
+} from '../domain/types';
 import type { PersistenceStatus } from '../platform/storagePersistence';
 
 interface SettingsViewProps {
   persistenceStatus: PersistenceStatus;
   presets: Preset[];
+  bodyProfile: BodyProfileEntry[];
   vocabulary: VocabularySettings | null;
   onCreatePreset: () => void;
   onEditPreset: (preset: Preset) => void;
   onReorderPresets: (orderedIds: string[]) => Promise<void>;
   onDeletePreset: (presetId: string) => void;
+  onCreateBodyProfileEntry: () => void;
+  onEditBodyProfileEntry: (entry: BodyProfileEntry) => void;
+  onDeleteBodyProfileEntry: (entryId: string) => void;
   onUpdateVocabulary: (next: VocabularySettings) => Promise<boolean>;
 }
 
@@ -43,11 +52,15 @@ const PERSISTENCE_DISPLAY: Record<
 export function SettingsView({
   persistenceStatus,
   presets,
+  bodyProfile,
   vocabulary,
   onCreatePreset,
   onEditPreset,
   onReorderPresets,
   onDeletePreset,
+  onCreateBodyProfileEntry,
+  onEditBodyProfileEntry,
+  onDeleteBodyProfileEntry,
   onUpdateVocabulary,
 }: SettingsViewProps) {
   const statusCopy = PERSISTENCE_DISPLAY[persistenceStatus];
@@ -70,6 +83,14 @@ export function SettingsView({
         onEditPreset={onEditPreset}
         onReorderPresets={onReorderPresets}
         onDeletePreset={onDeletePreset}
+      />
+
+      <SettingsBodyProfileSection
+        entries={bodyProfile}
+        disabled={!vocabulary}
+        onCreateEntry={onCreateBodyProfileEntry}
+        onEditEntry={onEditBodyProfileEntry}
+        onDeleteEntry={onDeleteBodyProfileEntry}
       />
 
       <SettingsVocabularySection

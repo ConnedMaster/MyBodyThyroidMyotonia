@@ -8,6 +8,10 @@ import {
 } from '../domain/clock';
 import { STARTER_PRESETS, STARTER_VOCABULARY } from '../domain/defaults';
 import {
+  normalizeBodyProfileEntryInput,
+  type BodyProfileEntryInput,
+} from '../domain/bodyProfile';
+import {
   compareEpisodesReverseChronological,
   compareRecordsReverseChronological,
   normalizeEpisodeDetailsInput,
@@ -86,6 +90,14 @@ export interface LocalStore {
   updatePreset(presetId: string, input: PresetInput): Promise<Preset>;
   reorderPresets(orderedIds: string[]): Promise<Preset[]>;
   deletePreset(presetId: string): Promise<void>;
+  createBodyProfileEntry(
+    input: BodyProfileEntryInput,
+  ): Promise<BodyProfileEntry>;
+  updateBodyProfileEntry(
+    entryId: string,
+    input: BodyProfileEntryInput,
+  ): Promise<BodyProfileEntry>;
+  deleteBodyProfileEntry(entryId: string): Promise<void>;
   updateVocabulary(vocabulary: VocabularySettings): Promise<VocabularySettings>;
   destroy(): Promise<void>;
 }
@@ -210,6 +222,22 @@ function cloneNormalizedDetails(
     cloned.recovery = recovery;
   }
   return cloned;
+}
+
+function buildBodyProfileRecord(
+  id: string,
+  updatedAt: string,
+  input: BodyProfileEntryInput,
+): BodyProfileEntry {
+  const normalized = normalizeBodyProfileEntryInput(input);
+  return {
+    id,
+    region: normalized.region,
+    context: normalized.context,
+    onsetAndTrigger: normalized.onsetAndTrigger,
+    frequency: normalized.frequency,
+    updatedAt,
+  };
 }
 
 function buildJournalEntryRecord(
@@ -628,6 +656,44 @@ export function createLocalStore(
         if (reindexed.length > 0) {
           await db.presets.bulkPut(reindexed);
         }
+        await db.metadata.update('app', {
+          lastModifiedAt: clock.now().toISOString(),
+        });
+      });
+    },
+
+    async createBodyProfileEntry(
+      input: BodyProfileEntryInput,
+    ): Promise<BodyProfileEntry> {
+      return db.transaction('rw', [db.bodyProfile, db.metadata], async () => {
+        const nowIso = clock.now().toISOString();
+        const entry = buildBodyProfileRecord(generateId(), nowIso, input);
+        await db.bodyProfile.add(entry);
+        await db.metadata.update('app', { lastModifiedAt: nowIso });
+        return entry;
+      });
+    },
+
+    async updateBodyProfileEntry(
+      entryId: string,
+      input: BodyProfileEntryInput,
+    ): Promise<BodyProfileEntry> {
+      return db.transaction('rw', [db.bodyProfile, db.metadata], async () => {
+        const existing = await db.bodyProfile.get(entryId);
+        if (!existing) {
+          throw new Error(`Body Profile entry "${entryId}" was not found.`);
+        }
+        const nowIso = clock.now().toISOString();
+        const updated = buildBodyProfileRecord(existing.id, nowIso, input);
+        await db.bodyProfile.put(updated);
+        await db.metadata.update('app', { lastModifiedAt: nowIso });
+        return updated;
+      });
+    },
+
+    async deleteBodyProfileEntry(entryId: string): Promise<void> {
+      await db.transaction('rw', [db.bodyProfile, db.metadata], async () => {
+        await db.bodyProfile.delete(entryId);
         await db.metadata.update('app', {
           lastModifiedAt: clock.now().toISOString(),
         });

@@ -1,5 +1,6 @@
 import { Clock3, FileText, Home, Settings } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BodyProfileEditorDialog } from './components/BodyProfileEditorDialog';
 import {
   DraftUndoToast,
   type UndoToastItem,
@@ -8,6 +9,10 @@ import { EpisodeEditorDialog } from './components/EpisodeEditorDialog';
 import { JournalEntryEditorDialog } from './components/JournalEntryEditorDialog';
 import { PresetEditorDialog } from './components/PresetEditorDialog';
 import { StorageErrorBanner } from './components/StorageErrorBanner';
+import {
+  compareBodyProfileEntries,
+  type BodyProfileEntryInput,
+} from './domain/bodyProfile';
 import { formatDateKey, systemClock, type Clock } from './domain/clock';
 import {
   compareRecordsReverseChronological,
@@ -17,6 +22,7 @@ import {
 import type { JournalEntryInput } from './domain/journalEntries';
 import type { PresetInput } from './domain/presets';
 import type {
+  BodyProfileEntry,
   Episode,
   JournalEntry,
   Preset,
@@ -70,6 +76,11 @@ type PresetEditorState =
   | { mode: 'edit'; preset: Preset }
   | null;
 
+type BodyProfileEditorState =
+  | { mode: 'create' }
+  | { mode: 'edit'; entry: BodyProfileEntry }
+  | null;
+
 export interface AppProps {
   store?: LocalStore;
   clock?: Clock;
@@ -93,6 +104,7 @@ export function App({
   const [presets, setPresets] = useState<Preset[]>([]);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [bodyProfile, setBodyProfile] = useState<BodyProfileEntry[]>([]);
   const [vocabulary, setVocabulary] = useState<VocabularySettings | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [persistenceStatus, setPersistenceStatus] =
@@ -111,12 +123,23 @@ export function App({
   const [presetEditorError, setPresetEditorError] = useState<string | null>(
     null,
   );
+  const [bodyProfileEditorState, setBodyProfileEditorState] =
+    useState<BodyProfileEditorState>(null);
+  const [bodyProfileEditorError, setBodyProfileEditorError] = useState<
+    string | null
+  >(null);
   const [busyOngoingId, setBusyOngoingId] = useState<string | null>(null);
 
   const ongoingEpisodes = useMemo(
     () => episodes.filter(isActiveOngoingEpisode),
     [episodes],
   );
+  const sortedBodyProfile = useMemo(() => {
+    const orderedRegions = vocabulary?.bodyRegions ?? [];
+    return [...bodyProfile].sort((a, b) =>
+      compareBodyProfileEntries(a, b, orderedRegions),
+    );
+  }, [bodyProfile, vocabulary]);
   const todayDateKey = formatDateKey(clock.now());
 
   useEffect(() => {
@@ -141,17 +164,20 @@ export function App({
           loadedPresets,
           loadedEpisodes,
           loadedJournalEntries,
+          loadedBodyProfile,
           loadedVocabulary,
         ] = await Promise.all([
           store.listPresets(),
           store.listEpisodes(),
           store.listJournalEntries(),
+          store.listBodyProfile(),
           store.getVocabulary(),
         ]);
         if (!cancelled) {
           setPresets(loadedPresets);
           setEpisodes(loadedEpisodes);
           setJournalEntries(loadedJournalEntries);
+          setBodyProfile(loadedBodyProfile);
           setVocabulary(loadedVocabulary);
         }
       } catch (error) {
@@ -474,6 +500,76 @@ export function App({
     [store],
   );
 
+  const handleOpenCreateBodyProfileEntry = useCallback(() => {
+    setBodyProfileEditorError(null);
+    setBodyProfileEditorState({ mode: 'create' });
+  }, []);
+
+  const handleOpenEditBodyProfileEntry = useCallback(
+    (entry: BodyProfileEntry) => {
+      setBodyProfileEditorError(null);
+      setBodyProfileEditorState({ mode: 'edit', entry });
+    },
+    [],
+  );
+
+  const handleCloseBodyProfileEditor = useCallback(() => {
+    setBodyProfileEditorError(null);
+    setBodyProfileEditorState(null);
+  }, []);
+
+  const handleSaveBodyProfileEntry = useCallback(
+    async (input: BodyProfileEntryInput) => {
+      if (!bodyProfileEditorState) {
+        return;
+      }
+      try {
+        setBodyProfileEditorError(null);
+        if (bodyProfileEditorState.mode === 'create') {
+          await store.createBodyProfileEntry(input);
+        } else {
+          await store.updateBodyProfileEntry(
+            bodyProfileEditorState.entry.id,
+            input,
+          );
+        }
+        const updatedProfile = await store.listBodyProfile();
+        setBodyProfile(updatedProfile);
+        setBodyProfileEditorState(null);
+      } catch (error) {
+        setBodyProfileEditorError(
+          `Could not save Body Profile entry to local storage: ${describeError(error)}`,
+        );
+      }
+    },
+    [bodyProfileEditorState, store],
+  );
+
+  const handleDeleteBodyProfileEntry = useCallback(
+    async (entryId: string) => {
+      try {
+        setBodyProfileEditorError(null);
+        setStorageError(null);
+        await store.deleteBodyProfileEntry(entryId);
+        const updatedProfile = await store.listBodyProfile();
+        setBodyProfile(updatedProfile);
+        setBodyProfileEditorState((current) =>
+          current?.mode === 'edit' && current.entry.id === entryId
+            ? null
+            : current,
+        );
+      } catch (error) {
+        const message = `Could not delete Body Profile entry from local storage: ${describeError(error)}`;
+        if (bodyProfileEditorState) {
+          setBodyProfileEditorError(message);
+        } else {
+          setStorageError(message);
+        }
+      }
+    },
+    [bodyProfileEditorState, store],
+  );
+
   const handleUpdateVocabulary = useCallback(
     async (next: VocabularySettings): Promise<boolean> => {
       try {
@@ -564,6 +660,7 @@ export function App({
           <SettingsView
             persistenceStatus={persistenceStatus}
             presets={presets}
+            bodyProfile={sortedBodyProfile}
             vocabulary={vocabulary}
             onCreatePreset={handleOpenCreatePreset}
             onEditPreset={handleOpenEditPreset}
@@ -571,10 +668,41 @@ export function App({
             onDeletePreset={(presetId) => {
               void handleDeletePreset(presetId);
             }}
+            onCreateBodyProfileEntry={handleOpenCreateBodyProfileEntry}
+            onEditBodyProfileEntry={handleOpenEditBodyProfileEntry}
+            onDeleteBodyProfileEntry={(entryId) => {
+              void handleDeleteBodyProfileEntry(entryId);
+            }}
             onUpdateVocabulary={handleUpdateVocabulary}
           />
         )}
       </main>
+
+      {bodyProfileEditorState && vocabulary && (
+        <BodyProfileEditorDialog
+          key={
+            bodyProfileEditorState.mode === 'create'
+              ? 'create-body-profile'
+              : `edit-body-profile-${bodyProfileEditorState.entry.id}`
+          }
+          mode={bodyProfileEditorState.mode}
+          entry={
+            bodyProfileEditorState.mode === 'edit'
+              ? bodyProfileEditorState.entry
+              : undefined
+          }
+          vocabulary={vocabulary}
+          saveError={bodyProfileEditorError}
+          onClearError={() => setBodyProfileEditorError(null)}
+          onSave={handleSaveBodyProfileEntry}
+          onDelete={
+            bodyProfileEditorState.mode === 'edit'
+              ? handleDeleteBodyProfileEntry
+              : undefined
+          }
+          onClose={handleCloseBodyProfileEditor}
+        />
+      )}
 
       {presetEditorState && vocabulary && (
         <PresetEditorDialog
