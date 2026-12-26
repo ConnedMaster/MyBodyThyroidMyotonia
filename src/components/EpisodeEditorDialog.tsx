@@ -1,14 +1,18 @@
 import { Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { formatTimeHHMM, type Clock } from '../domain/clock';
+import { formatDateKey, formatTimeHHMM, type Clock } from '../domain/clock';
 import {
   APPROXIMATE_TIME_LABELS,
   APPROXIMATE_TIME_ORDER,
+  composeEndedAt,
   createDefaultEpisodeDetails,
   createEpisodeDetailsFromEpisode,
+  DURATION_MILESTONE_SUGGESTIONS,
+  getCalendarDaySpan,
   isOvernightRange,
   mergeUniqueCaseInsensitive,
   normalizeEpisodeDetailsInput,
+  parseEndedAt,
   PROGRESSION_ORDER,
   RECOVERY_LABELS,
   RECOVERY_LEVEL_ORDER,
@@ -19,6 +23,7 @@ import {
   BODY_SIDE_LABELS,
   type BodySide,
   type DietaryFactorValence,
+  type DurationMode,
   type Episode,
   type RecoveryLevel,
   type TimeMode,
@@ -63,26 +68,61 @@ export function EpisodeEditorDialog({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
   const formId = useId();
+  const alertId = useId();
+  const durationInputId = useId();
+  const endDateInputId = useId();
+  const endTimeInputId = useId();
   const [initialDetails] = useState<EpisodeDetailsInput>(() =>
     episode
       ? createEpisodeDetailsFromEpisode(episode)
       : createDefaultEpisodeDetails(clock.now()),
   );
+  const [initialEndParts] = useState<{ date: string; time: string }>(() => {
+    const parsed = parseEndedAt(initialDetails.endedAt);
+    return { date: parsed?.date ?? '', time: parsed?.time ?? '' };
+  });
   const initialSnapshot = useMemo(
-    () => JSON.stringify(normalizeEpisodeDetailsInput(initialDetails)),
-    [initialDetails],
+    () =>
+      JSON.stringify({
+        details: normalizeEpisodeDetailsInput(initialDetails),
+        endDate: initialEndParts.date,
+        endTime: initialEndParts.time,
+      }),
+    [initialDetails, initialEndParts],
   );
 
   const [details, setDetails] = useState<EpisodeDetailsInput>(initialDetails);
+  const [endDate, setEndDate] = useState(initialEndParts.date);
+  const [endTime, setEndTime] = useState(initialEndParts.time);
   const [customRegion, setCustomRegion] = useState('');
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<{
+    field: 'date' | 'endDate' | 'endTime';
+    message: string;
+  } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
+  const durationMode: DurationMode = details.durationMode ?? 'milestone';
+  const isOngoing =
+    durationMode === 'ongoing' ? (details.isOngoing ?? true) : false;
+  const isEndedOngoing = durationMode === 'ongoing' && !isOngoing;
+
+  const effectiveDetailsInput = useMemo<EpisodeDetailsInput>(
+    () => ({
+      ...details,
+      endedAt: isEndedOngoing ? composeEndedAt(endDate, endTime) : undefined,
+    }),
+    [details, isEndedOngoing, endDate, endTime],
+  );
+
   const isDirty =
     customRegion.trim().length > 0 ||
-    JSON.stringify(normalizeEpisodeDetailsInput(details)) !== initialSnapshot;
+    JSON.stringify({
+      details: normalizeEpisodeDetailsInput(effectiveDetailsInput),
+      endDate: isEndedOngoing ? endDate.trim() : '',
+      endTime: isEndedOngoing ? endTime.trim() : '',
+    }) !== initialSnapshot;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -115,11 +155,48 @@ export function EpisodeEditorDialog({
     if (isSubmitting) {
       return;
     }
-    const normalized = normalizeEpisodeDetailsInput(details);
+    const normalized = normalizeEpisodeDetailsInput(effectiveDetailsInput);
     if (!normalized.date) {
-      setValidationError('Please select a date for this Episode.');
+      setValidationError({
+        field: 'date',
+        message: 'Please select a date for this Episode.',
+      });
       return;
     }
+
+    if (normalized.durationMode === 'ongoing' && !normalized.isOngoing) {
+      const trimmedEndDate = endDate.trim();
+      const trimmedEndTime = endTime.trim();
+      if (!trimmedEndDate && trimmedEndTime) {
+        setValidationError({
+          field: 'endDate',
+          message: 'Please select an end date for the end time.',
+        });
+        return;
+      }
+      if (trimmedEndDate && trimmedEndDate < normalized.date) {
+        setValidationError({
+          field: 'endDate',
+          message: 'End date cannot be earlier than the Episode start date.',
+        });
+        return;
+      }
+      if (
+        trimmedEndDate &&
+        trimmedEndDate === normalized.date &&
+        normalized.timeMode === 'exact' &&
+        normalized.startTime &&
+        trimmedEndTime &&
+        trimmedEndTime < normalized.startTime
+      ) {
+        setValidationError({
+          field: 'endTime',
+          message: 'End time cannot be earlier than the Episode start time.',
+        });
+        return;
+      }
+    }
+
     setValidationError(null);
     onClearError();
     setIsSubmitting(true);
@@ -135,6 +212,7 @@ export function EpisodeEditorDialog({
       return;
     }
     setShowDeleteConfirm(false);
+    setValidationError(null);
     onClearError();
     setIsSubmitting(true);
     try {
@@ -170,6 +248,9 @@ export function EpisodeEditorDialog({
   );
 
   const setTimeMode = (nextMode: TimeMode) => {
+    setValidationError((current) =>
+      current?.field === 'endTime' ? null : current,
+    );
     setDetails((prev) => {
       if (nextMode === 'approximate') {
         return {
@@ -184,6 +265,50 @@ export function EpisodeEditorDialog({
         startTime: prev.startTime ?? formatTimeHHMM(clock.now()),
       };
     });
+  };
+
+  const setDurationMode = (nextMode: DurationMode) => {
+    setValidationError((current) =>
+      current && (current.field === 'endDate' || current.field === 'endTime')
+        ? null
+        : current,
+    );
+    if (nextMode === 'ongoing') {
+      setDetails((prev) => ({
+        ...prev,
+        durationMode: 'ongoing',
+        isOngoing: true,
+        durationLabel: undefined,
+      }));
+    } else {
+      setDetails((prev) => ({
+        ...prev,
+        durationMode: 'milestone',
+        isOngoing: false,
+      }));
+    }
+    setEndDate('');
+    setEndTime('');
+  };
+
+  const setOngoingStatus = (stillOngoing: boolean) => {
+    setValidationError((current) =>
+      current && (current.field === 'endDate' || current.field === 'endTime')
+        ? null
+        : current,
+    );
+    if (stillOngoing) {
+      setDetails((prev) => ({ ...prev, isOngoing: true }));
+      setEndDate('');
+      setEndTime('');
+    } else {
+      setDetails((prev) => ({ ...prev, isOngoing: false }));
+      if (!endDate.trim()) {
+        const now = clock.now();
+        setEndDate(formatDateKey(now));
+        setEndTime(formatTimeHHMM(now));
+      }
+    }
   };
 
   const toggleBodyRegion = (region: string) => {
@@ -326,7 +451,13 @@ export function EpisodeEditorDialog({
     }`;
 
   const heading = mode === 'create' ? 'New Episode' : 'Edit Episode';
-  const activeError = validationError ?? saveError;
+  const activeError = validationError?.message ?? saveError;
+  const isMultiDayPreview =
+    isEndedOngoing &&
+    Boolean(details.date && endDate.trim() && endDate.trim() > details.date);
+  const previewDaySpan = isMultiDayPreview
+    ? getCalendarDaySpan(details.date, endDate.trim())
+    : 1;
 
   return (
     <>
@@ -364,6 +495,7 @@ export function EpisodeEditorDialog({
           </div>
           {activeError && (
             <div
+              id={alertId}
               role="alert"
               className="mx-auto mt-2 max-w-2xl rounded-xl border border-rose-500 bg-rose-50 p-3 text-sm font-medium text-rose-950 dark:border-rose-600 dark:bg-rose-950/60 dark:text-rose-100"
             >
@@ -401,9 +533,21 @@ export function EpisodeEditorDialog({
                   id="episode-date"
                   type="date"
                   value={details.date}
-                  onChange={(event) =>
-                    setDetails((prev) => ({ ...prev, date: event.target.value }))
+                  aria-invalid={validationError?.field === 'date' ? true : undefined}
+                  aria-describedby={
+                    validationError?.field === 'date' ? alertId : undefined
                   }
+                  onChange={(event) => {
+                    const nextDate = event.target.value;
+                    setDetails((prev) => ({ ...prev, date: nextDate }));
+                    if (
+                      validationError?.field === 'date' ||
+                      validationError?.field === 'endDate' ||
+                      validationError?.field === 'endTime'
+                    ) {
+                      setValidationError(null);
+                    }
+                  }}
                   className="app-surface-card min-h-12 w-full rounded-xl border px-3.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal-600"
                 />
               </div>
@@ -440,12 +584,15 @@ export function EpisodeEditorDialog({
                     id="episode-start-time"
                     type="time"
                     value={details.startTime ?? ''}
-                    onChange={(event) =>
+                    onChange={(event) => {
                       setDetails((prev) => ({
                         ...prev,
                         startTime: event.target.value,
-                      }))
-                    }
+                      }));
+                      if (validationError?.field === 'endTime') {
+                        setValidationError(null);
+                      }
+                    }}
                     className="app-surface-card min-h-12 w-full rounded-xl border px-3.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal-600"
                   />
                 </div>
@@ -530,6 +677,189 @@ export function EpisodeEditorDialog({
                     })}
                   </div>
                 </fieldset>
+              )}
+            </section>
+
+            <section className="app-surface-card space-y-4 rounded-2xl border p-4">
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-bold tracking-wide uppercase app-text-secondary">
+                  Duration
+                </legend>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={durationMode === 'milestone'}
+                    onClick={() => setDurationMode('milestone')}
+                    className={chipClasses(durationMode === 'milestone')}
+                  >
+                    Milestone
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={durationMode === 'ongoing'}
+                    onClick={() => setDurationMode('ongoing')}
+                    className={chipClasses(durationMode === 'ongoing')}
+                  >
+                    Ongoing
+                  </button>
+                </div>
+              </fieldset>
+
+              {durationMode === 'milestone' ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-2">
+                    {DURATION_MILESTONE_SUGGESTIONS.map((milestone) => {
+                      const selected = details.durationLabel === milestone;
+                      return (
+                        <button
+                          key={milestone}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() =>
+                            setDetails((prev) => ({
+                              ...prev,
+                              durationLabel: selected ? undefined : milestone,
+                            }))
+                          }
+                          className={chipClasses(selected)}
+                        >
+                          {milestone}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor={durationInputId}
+                      className="block text-xs font-medium app-text-secondary"
+                    >
+                      Custom duration milestone (optional)
+                    </label>
+                    <input
+                      id={durationInputId}
+                      type="text"
+                      value={details.durationLabel ?? ''}
+                      onChange={(event) =>
+                        setDetails((prev) => ({
+                          ...prev,
+                          durationLabel: event.target.value,
+                        }))
+                      }
+                      placeholder="e.g., Until seated warmly"
+                      className="app-surface-card min-h-12 w-full rounded-xl border px-3.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal-600"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <fieldset className="space-y-2">
+                    <legend className="text-sm font-semibold">
+                      Ongoing status
+                    </legend>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        aria-pressed={isOngoing}
+                        onClick={() => setOngoingStatus(true)}
+                        className={chipClasses(isOngoing)}
+                      >
+                        Still Ongoing
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={!isOngoing}
+                        onClick={() => setOngoingStatus(false)}
+                        className={chipClasses(!isOngoing)}
+                      >
+                        Ended
+                      </button>
+                    </div>
+                  </fieldset>
+
+                  {isOngoing ? (
+                    <p className="text-xs app-text-secondary">
+                      Appears in the active Ongoing flare banner on Home until
+                      marked Ended or Recovered.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={endDateInputId}
+                            className="block text-sm font-semibold"
+                          >
+                            End date
+                          </label>
+                          <input
+                            id={endDateInputId}
+                            type="date"
+                            value={endDate}
+                            aria-invalid={
+                              validationError?.field === 'endDate'
+                                ? true
+                                : undefined
+                            }
+                            aria-describedby={
+                              validationError?.field === 'endDate'
+                                ? alertId
+                                : undefined
+                            }
+                            onChange={(event) => {
+                              setEndDate(event.target.value);
+                              if (
+                                validationError?.field === 'endDate' ||
+                                validationError?.field === 'endTime'
+                              ) {
+                                setValidationError(null);
+                              }
+                            }}
+                            className="app-surface-card min-h-12 w-full rounded-xl border px-3.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal-600"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={endTimeInputId}
+                            className="block text-sm font-semibold"
+                          >
+                            End time
+                          </label>
+                          <input
+                            id={endTimeInputId}
+                            type="time"
+                            value={endTime}
+                            aria-invalid={
+                              validationError?.field === 'endTime'
+                                ? true
+                                : undefined
+                            }
+                            aria-describedby={
+                              validationError?.field === 'endTime'
+                                ? alertId
+                                : undefined
+                            }
+                            onChange={(event) => {
+                              setEndTime(event.target.value);
+                              if (
+                                validationError?.field === 'endTime' ||
+                                validationError?.field === 'endDate'
+                              ) {
+                                setValidationError(null);
+                              }
+                            }}
+                            className="app-surface-card min-h-12 w-full rounded-xl border px-3.5 text-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal-600"
+                          />
+                        </div>
+                      </div>
+                      {isMultiDayPreview && (
+                        <p className="text-xs font-medium app-text-secondary">
+                          Spans {previewDaySpan} days ({details.date} →{' '}
+                          {endDate.trim()})
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
             </section>
 

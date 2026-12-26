@@ -1,11 +1,14 @@
-import { BookOpen, Check } from 'lucide-react';
+import { Activity, BookOpen, Check } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { ProgressionBadge } from '../components/ProgressionBadge';
 import { SEVERITY_DISPLAY, SeverityBadge } from '../components/SeverityBadge';
 import {
   formatEnvironmentSummary,
+  formatEpisodeDurationSummary,
   formatEpisodeTiming,
   getEpisodeCardTitle,
+  isActiveOngoingEpisode,
+  isMultiDayEpisode,
   RECOVERY_LABELS,
 } from '../domain/episodes';
 import { mergeTimelineItems } from '../domain/journalEntries';
@@ -46,6 +49,7 @@ type TimelineFilter = 'all' | 'episodes' | 'journal' | 'drafts';
 interface TimelineViewProps {
   episodes: Episode[];
   journalEntries: JournalEntry[];
+  todayDateKey: string;
   isLoading: boolean;
   canCreateJournal: boolean;
   onEditEpisode: (episode: Episode) => void;
@@ -57,6 +61,7 @@ interface TimelineViewProps {
 export function TimelineView({
   episodes,
   journalEntries,
+  todayDateKey,
   isLoading,
   canCreateJournal,
   onEditEpisode,
@@ -239,6 +244,12 @@ export function TimelineView({
             const regions = formatBodyRegions(episode.bodyRegions);
             const heading = getEpisodeCardTitle(episode);
             const timing = formatEpisodeTiming(episode);
+            const durationSummary = formatEpisodeDurationSummary(
+              episode,
+              todayDateKey,
+            );
+            const isActiveOngoing = isActiveOngoingEpisode(episode);
+            const isMultiDay = isMultiDayEpisode(episode, todayDateKey);
             const environmentSummary = formatEnvironmentSummary(
               episode.environment,
             );
@@ -255,7 +266,11 @@ export function TimelineView({
             return (
               <li
                 key={`episode-${episode.id}`}
-                className={`app-surface-card relative overflow-hidden rounded-xl border border-l-4 ${accent} shadow-xs transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40`}
+                className={`app-surface-card relative overflow-hidden rounded-xl border border-l-4 ${accent} ${
+                  isActiveOngoing
+                    ? 'ring-1 ring-amber-400/70 dark:ring-amber-500/60'
+                    : ''
+                } shadow-xs transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40`}
               >
                 <div className="p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -286,13 +301,31 @@ export function TimelineView({
                           Needs details
                         </span>
                       )}
+                      {isActiveOngoing && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-500 bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-950 dark:border-amber-600 dark:bg-amber-950/80 dark:text-amber-200">
+                          <Activity aria-hidden="true" className="h-3.5 w-3.5" />
+                          Ongoing
+                        </span>
+                      )}
+                      {isMultiDay && (
+                        <span className="inline-flex items-center rounded-full border border-amber-400 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-950 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200">
+                          Multi-day
+                        </span>
+                      )}
                       <SeverityBadge severity={episode.severity} />
                       <ProgressionBadge progression={episode.progression} />
                     </div>
                   </div>
 
-                  {showBodyRegionsLine && (
+                  {durationSummary && (
                     <p className="mt-2 text-sm app-text-secondary">
+                      <span className="font-medium">Duration:</span>{' '}
+                      {durationSummary}
+                    </p>
+                  )}
+
+                  {showBodyRegionsLine && (
+                    <p className="mt-1 text-sm app-text-secondary">
                       <span className="font-medium">Body Regions:</span>{' '}
                       {regions}
                     </p>

@@ -1,5 +1,5 @@
 import { Clock3, FileText, Home, Settings } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   DraftUndoToast,
   type UndoToastItem,
@@ -8,9 +8,10 @@ import { EpisodeEditorDialog } from './components/EpisodeEditorDialog';
 import { JournalEntryEditorDialog } from './components/JournalEntryEditorDialog';
 import { PresetEditorDialog } from './components/PresetEditorDialog';
 import { StorageErrorBanner } from './components/StorageErrorBanner';
-import { systemClock, type Clock } from './domain/clock';
+import { formatDateKey, systemClock, type Clock } from './domain/clock';
 import {
   compareRecordsReverseChronological,
+  isActiveOngoingEpisode,
   type EpisodeDetailsInput,
 } from './domain/episodes';
 import type { JournalEntryInput } from './domain/journalEntries';
@@ -30,6 +31,7 @@ import {
   createLocalStore,
   getDefaultLocalStore,
   type LocalStore,
+  type OngoingEpisodeAction,
 } from './store/localStore';
 import { HomeView } from './views/HomeView';
 import { SettingsView } from './views/SettingsView';
@@ -109,6 +111,13 @@ export function App({
   const [presetEditorError, setPresetEditorError] = useState<string | null>(
     null,
   );
+  const [busyOngoingId, setBusyOngoingId] = useState<string | null>(null);
+
+  const ongoingEpisodes = useMemo(
+    () => episodes.filter(isActiveOngoingEpisode),
+    [episodes],
+  );
+  const todayDateKey = formatDateKey(clock.now());
 
   useEffect(() => {
     let cancelled = false;
@@ -265,6 +274,33 @@ export function App({
       }
     },
     [store],
+  );
+
+  const handleOngoingAction = useCallback(
+    async (episodeId: string, action: OngoingEpisodeAction) => {
+      if (busyOngoingId) {
+        return;
+      }
+      setBusyOngoingId(episodeId);
+      try {
+        setStorageError(null);
+        await store.applyOngoingEpisodeAction(episodeId, action);
+        const updatedEpisodes = await store.listEpisodes();
+        setEpisodes(updatedEpisodes);
+        if (action === 'ended' || action === 'recovered') {
+          setUndoToast((current) =>
+            current?.episodeId === episodeId ? null : current,
+          );
+        }
+      } catch (error) {
+        setStorageError(
+          `Could not update Ongoing Episode: ${describeError(error)}`,
+        );
+      } finally {
+        setBusyOngoingId(null);
+      }
+    },
+    [busyOngoingId, store],
   );
 
   const handleDeleteEpisode = useCallback(
@@ -479,6 +515,9 @@ export function App({
         {activeTab === 'home' && (
           <HomeView
             presets={presets}
+            ongoingEpisodes={ongoingEpisodes}
+            todayDateKey={todayDateKey}
+            busyOngoingId={busyOngoingId}
             isLoading={isLoading}
             canCreateDetailed={Boolean(vocabulary)}
             onCapturePreset={(presetId) => {
@@ -486,6 +525,10 @@ export function App({
             }}
             onCreateDetailedEpisode={handleOpenCreateEditor}
             onCreateJournalEntry={handleOpenCreateJournalEntry}
+            onOngoingAction={(episodeId, action) => {
+              void handleOngoingAction(episodeId, action);
+            }}
+            onEditEpisode={handleOpenEditEditor}
           />
         )}
 
@@ -493,6 +536,7 @@ export function App({
           <TimelineView
             episodes={episodes}
             journalEntries={journalEntries}
+            todayDateKey={todayDateKey}
             isLoading={isLoading}
             canCreateJournal={Boolean(vocabulary)}
             onEditEpisode={handleOpenEditEditor}

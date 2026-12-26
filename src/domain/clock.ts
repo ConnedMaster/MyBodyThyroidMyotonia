@@ -16,6 +16,10 @@ export function formatTimeHHMM(date: Date): string {
   return `${hours}:${minutes}`;
 }
 
+export function formatLocalDateTime(date: Date): string {
+  return `${formatDateKey(date)}T${formatTimeHHMM(date)}`;
+}
+
 export const systemClock: Clock = {
   now(): Date {
     return new Date();

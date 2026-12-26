@@ -1,4 +1,5 @@
 import {
+  DURATION_MILESTONE_SUGGESTIONS,
   normalizeBodyRegions,
   normalizeEnvironment,
   normalizeStringList,
@@ -14,6 +15,8 @@ import type {
   VocabularySettings,
 } from './types';
 
+export { DURATION_MILESTONE_SUGGESTIONS };
+
 export interface PresetInput {
   label: string;
   defaultSeverity: Severity;
@@ -25,16 +28,6 @@ export interface PresetInput {
   defaultEnvironment?: Environment;
   defaultRecoveryLevel?: RecoveryLevel;
 }
-
-export const DURATION_MILESTONE_SUGGESTIONS: string[] = [
-  '<1 min',
-  '1–5 min',
-  '5–30 min',
-  'Until back home',
-  'Until sleep',
-  'Until wake up / morning',
-  'Worsened',
-];
 
 export type VocabularyCategory =
   | 'bodyRegions'

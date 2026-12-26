@@ -3,6 +3,7 @@ import {
   formatBodyRegions,
   type ApproximateTime,
   type DietaryFactor,
+  type DurationMode,
   type Environment,
   type Episode,
   type EpisodeBodyRegion,
@@ -13,12 +14,26 @@ import {
   type TimeMode,
 } from './types';
 
+export const DURATION_MILESTONE_SUGGESTIONS: string[] = [
+  '<1 min',
+  '1–5 min',
+  '5–30 min',
+  'Until back home',
+  'Until sleep',
+  'Until wake up / morning',
+  'Worsened',
+];
+
 export interface EpisodeDetailsInput {
   date: string;
   timeMode: TimeMode;
   startTime?: string;
   endTime?: string;
   approximateTime?: ApproximateTime;
+  durationMode?: DurationMode;
+  durationLabel?: string;
+  isOngoing?: boolean;
+  endedAt?: string;
   severity: Severity;
   progression: Progression;
   bodyRegions: EpisodeBodyRegion[];
@@ -30,6 +45,11 @@ export interface EpisodeDetailsInput {
   foodNotes?: string;
   recovery?: Recovery;
   notes?: string;
+}
+
+export interface NormalizedEpisodeDetailsInput extends EpisodeDetailsInput {
+  durationMode: DurationMode;
+  isOngoing: boolean;
 }
 
 export const SEVERITY_ORDER: Severity[] = [
@@ -132,6 +152,156 @@ export function isOvernightRange(
   endTime: string | undefined,
 ): boolean {
   return Boolean(startTime && endTime && endTime < startTime);
+}
+
+const LOCAL_DATE_TIME_PATTERN = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?$/;
+const DATE_ONLY_PATTERN = /^(\d{4}-\d{2}-\d{2})$/;
+
+export function parseEndedAt(
+  endedAt: string | undefined,
+): { date: string; time?: string } | null {
+  const trimmed = endedAt?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const dateTimeMatch = LOCAL_DATE_TIME_PATTERN.exec(trimmed);
+  if (dateTimeMatch) {
+    return { date: dateTimeMatch[1], time: dateTimeMatch[2] };
+  }
+  const dateOnlyMatch = DATE_ONLY_PATTERN.exec(trimmed);
+  if (dateOnlyMatch) {
+    return { date: dateOnlyMatch[1] };
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return { date: formatDateKey(parsed), time: formatTimeHHMM(parsed) };
+}
+
+export function formatDateTimeKey(date: string, time?: string): string {
+  return time ? `${date}T${time}` : date;
+}
+
+export function composeEndedAt(
+  endDate: string,
+  endTime: string,
+): string | undefined {
+  const trimmedDate = endDate.trim();
+  if (!trimmedDate) {
+    return undefined;
+  }
+  const trimmedTime = endTime.trim();
+  return formatDateTimeKey(trimmedDate, trimmedTime || undefined);
+}
+
+export function normalizeEndedAt(value: string | undefined): string | undefined {
+  const parsed = parseEndedAt(value);
+  if (!parsed) {
+    return undefined;
+  }
+  return formatDateTimeKey(parsed.date, parsed.time);
+}
+
+export function isActiveOngoingEpisode(
+  episode: Pick<Episode, 'durationMode' | 'isOngoing'>,
+): boolean {
+  return episode.durationMode === 'ongoing' && episode.isOngoing;
+}
+
+function getEpisodeStartAnchorLabel(
+  episode: Pick<Episode, 'timeMode' | 'startTime' | 'approximateTime'>,
+): string {
+  if (episode.timeMode === 'approximate') {
+    return episode.approximateTime
+      ? APPROXIMATE_TIME_LABELS[episode.approximateTime]
+      : '';
+  }
+  return episode.startTime ?? '';
+}
+
+function toUtcDayNumber(dateKey: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
+  if (!match) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+}
+
+export function getCalendarDaySpan(
+  startDateKey: string,
+  endDateKey: string,
+): number {
+  const startDay = toUtcDayNumber(startDateKey);
+  const endDay = toUtcDayNumber(endDateKey);
+  if (startDay === null || endDay === null) {
+    return 1;
+  }
+  return Math.max(1, endDay - startDay + 1);
+}
+
+export function isMultiDayEpisode(
+  episode: Pick<Episode, 'date' | 'durationMode' | 'isOngoing' | 'endedAt'>,
+  todayDateKey?: string,
+): boolean {
+  if (episode.durationMode !== 'ongoing') {
+    return false;
+  }
+  if (episode.isOngoing) {
+    return Boolean(todayDateKey && todayDateKey > episode.date);
+  }
+  const parsed = parseEndedAt(episode.endedAt);
+  return Boolean(parsed && parsed.date > episode.date);
+}
+
+export function formatEpisodeDurationSummary(
+  episode: Pick<
+    Episode,
+    | 'date'
+    | 'timeMode'
+    | 'startTime'
+    | 'endTime'
+    | 'approximateTime'
+    | 'durationMode'
+    | 'durationLabel'
+    | 'isOngoing'
+    | 'endedAt'
+  >,
+  todayDateKey?: string,
+): string | null {
+  if (episode.durationMode === 'milestone') {
+    return episode.durationLabel ?? null;
+  }
+  if (isActiveOngoingEpisode(episode)) {
+    if (todayDateKey && todayDateKey > episode.date) {
+      const days = getCalendarDaySpan(episode.date, todayDateKey);
+      return `Ongoing · Day ${days} (since ${episode.date})`;
+    }
+    return 'Ongoing';
+  }
+  const parsedEnd = parseEndedAt(episode.endedAt);
+  if (!parsedEnd) {
+    return 'Ended';
+  }
+  const startTiming = getEpisodeStartAnchorLabel(episode);
+  if (parsedEnd.date > episode.date) {
+    const days = getCalendarDaySpan(episode.date, parsedEnd.date);
+    const startPart = startTiming ? `${episode.date} ${startTiming}` : episode.date;
+    const endPart = parsedEnd.time
+      ? `${parsedEnd.date} ${parsedEnd.time}`
+      : parsedEnd.date;
+    return `${startPart} → ${endPart} (${days} days)`;
+  }
+  if (startTiming && parsedEnd.time) {
+    return `${startTiming} → ${parsedEnd.time}`;
+  }
+  if (parsedEnd.time) {
+    return `Ended ${parsedEnd.time}`;
+  }
+  return `Ended ${parsedEnd.date}`;
 }
 
 export function formatEpisodeTiming(
@@ -317,10 +487,16 @@ function normalizeRecovery(
 
 export function normalizeEpisodeDetailsInput(
   input: EpisodeDetailsInput,
-): EpisodeDetailsInput {
-  const normalized: EpisodeDetailsInput = {
+): NormalizedEpisodeDetailsInput {
+  const durationMode: DurationMode = input.durationMode ?? 'milestone';
+  const isOngoing =
+    durationMode === 'ongoing' ? (input.isOngoing ?? true) : false;
+
+  const normalized: NormalizedEpisodeDetailsInput = {
     date: input.date.trim(),
     timeMode: input.timeMode,
+    durationMode,
+    isOngoing,
     severity: input.severity,
     progression: input.progression,
     bodyRegions: normalizeBodyRegions(input.bodyRegions),
@@ -328,6 +504,18 @@ export function normalizeEpisodeDetailsInput(
     functionalImpacts: normalizeStringList(input.functionalImpacts),
     dietaryFactors: normalizeDietaryFactors(input.dietaryFactors),
   };
+
+  if (durationMode === 'milestone') {
+    const durationLabel = normalizeOptionalText(input.durationLabel);
+    if (durationLabel) {
+      normalized.durationLabel = durationLabel;
+    }
+  } else if (!isOngoing) {
+    const endedAt = normalizeEndedAt(input.endedAt);
+    if (endedAt) {
+      normalized.endedAt = endedAt;
+    }
+  }
 
   if (input.timeMode === 'exact') {
     const startTime = normalizeOptionalText(input.startTime);
@@ -371,11 +559,15 @@ export function normalizeEpisodeDetailsInput(
   return normalized;
 }
 
-export function createDefaultEpisodeDetails(now: Date): EpisodeDetailsInput {
+export function createDefaultEpisodeDetails(
+  now: Date,
+): NormalizedEpisodeDetailsInput {
   return {
     date: formatDateKey(now),
     timeMode: 'exact',
     startTime: formatTimeHHMM(now),
+    durationMode: 'milestone',
+    isOngoing: false,
     severity: 'moderate',
     progression: 'new',
     bodyRegions: [],
@@ -387,13 +579,17 @@ export function createDefaultEpisodeDetails(now: Date): EpisodeDetailsInput {
 
 export function createEpisodeDetailsFromEpisode(
   episode: Episode,
-): EpisodeDetailsInput {
+): NormalizedEpisodeDetailsInput {
   return normalizeEpisodeDetailsInput({
     date: episode.date,
     timeMode: episode.timeMode,
     startTime: episode.startTime,
     endTime: episode.endTime,
     approximateTime: episode.approximateTime,
+    durationMode: episode.durationMode,
+    durationLabel: episode.durationLabel,
+    isOngoing: episode.isOngoing,
+    endedAt: episode.endedAt,
     severity: episode.severity,
     progression: episode.progression,
     bodyRegions: episode.bodyRegions,

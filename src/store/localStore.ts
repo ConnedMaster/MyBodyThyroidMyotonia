@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import {
   formatDateKey,
+  formatLocalDateTime,
   formatTimeHHMM,
   systemClock,
   type Clock,
@@ -11,6 +12,7 @@ import {
   compareRecordsReverseChronological,
   normalizeEpisodeDetailsInput,
   type EpisodeDetailsInput,
+  type NormalizedEpisodeDetailsInput,
 } from '../domain/episodes';
 import {
   normalizeJournalEntryInput,
@@ -53,6 +55,8 @@ class TrackerDatabase extends Dexie {
   }
 }
 
+export type OngoingEpisodeAction = 'worsened' | 'ended' | 'recovered';
+
 export interface LocalStore {
   initialize(): Promise<void>;
   listPresets(): Promise<Preset[]>;
@@ -65,6 +69,10 @@ export interface LocalStore {
   updateEpisode(
     episodeId: string,
     input: EpisodeDetailsInput,
+  ): Promise<Episode>;
+  applyOngoingEpisodeAction(
+    episodeId: string,
+    action: OngoingEpisodeAction,
   ): Promise<Episode>;
   markEpisodeReviewed(episodeId: string): Promise<Episode>;
   deleteEpisode(episodeId: string): Promise<void>;
@@ -184,9 +192,9 @@ function cloneVocabulary(vocab: VocabularySettings): VocabularySettings {
 
 function cloneNormalizedDetails(
   input: EpisodeDetailsInput,
-): EpisodeDetailsInput {
+): NormalizedEpisodeDetailsInput {
   const normalized = normalizeEpisodeDetailsInput(input);
-  const cloned: EpisodeDetailsInput = {
+  const cloned: NormalizedEpisodeDetailsInput = {
     ...normalized,
     bodyRegions: cloneBodyRegions(normalized.bodyRegions),
     triggers: [...normalized.triggers],
@@ -343,8 +351,6 @@ export function createLocalStore(
           createdAt: nowIso,
           updatedAt: nowIso,
           isDraft: false,
-          durationMode: 'milestone',
-          isOngoing: false,
           rescueMedications: [],
           ...details,
         };
@@ -372,14 +378,88 @@ export function createLocalStore(
           createdAt: existing.createdAt,
           updatedAt: nowIso,
           isDraft: false,
-          presetLabel: existing.presetLabel,
-          durationMode: existing.durationMode,
-          durationLabel: existing.durationLabel,
-          isOngoing: existing.isOngoing,
-          endedAt: existing.endedAt,
           rescueMedications: existing.rescueMedications.map((med) => ({ ...med })),
           ...details,
         };
+        if (existing.presetLabel !== undefined) {
+          updated.presetLabel = existing.presetLabel;
+        }
+
+        await db.episodes.put(updated);
+        await db.metadata.update('app', { lastModifiedAt: nowIso });
+        return updated;
+      });
+    },
+
+    async applyOngoingEpisodeAction(
+      episodeId: string,
+      action: OngoingEpisodeAction,
+    ): Promise<Episode> {
+      return db.transaction('rw', [db.episodes, db.metadata], async () => {
+        const existing = await db.episodes.get(episodeId);
+        if (!existing) {
+          throw new Error(`Episode "${episodeId}" was not found.`);
+        }
+
+        const now = clock.now();
+        const nowIso = now.toISOString();
+        const endedAt = formatLocalDateTime(now);
+        const existingRecovery = cloneRecovery(existing.recovery);
+        const updated: Episode = {
+          id: existing.id,
+          createdAt: existing.createdAt,
+          updatedAt: nowIso,
+          isDraft: existing.isDraft,
+          date: existing.date,
+          timeMode: existing.timeMode,
+          durationMode: 'ongoing',
+          isOngoing: action === 'worsened',
+          severity: existing.severity,
+          progression: action === 'worsened' ? 'worsened' : existing.progression,
+          bodyRegions: cloneBodyRegions(existing.bodyRegions),
+          triggers: [...existing.triggers],
+          functionalImpacts: [...existing.functionalImpacts],
+          dietaryFactors: cloneDietaryFactors(existing.dietaryFactors),
+          rescueMedications: existing.rescueMedications.map((med) => ({ ...med })),
+        };
+        if (existing.presetLabel !== undefined) {
+          updated.presetLabel = existing.presetLabel;
+        }
+        if (existing.startTime !== undefined) {
+          updated.startTime = existing.startTime;
+        }
+        if (existing.endTime !== undefined) {
+          updated.endTime = existing.endTime;
+        }
+        if (existing.approximateTime !== undefined) {
+          updated.approximateTime = existing.approximateTime;
+        }
+        const existingEnvironment = cloneEnvironment(existing.environment);
+        if (existingEnvironment) {
+          updated.environment = existingEnvironment;
+        }
+        if (existing.functionalNotes !== undefined) {
+          updated.functionalNotes = existing.functionalNotes;
+        }
+        if (existing.foodNotes !== undefined) {
+          updated.foodNotes = existing.foodNotes;
+        }
+        if (existing.notes !== undefined) {
+          updated.notes = existing.notes;
+        }
+        if (action === 'ended') {
+          updated.endedAt = endedAt;
+          if (existingRecovery) {
+            updated.recovery = existingRecovery;
+          }
+        } else if (action === 'recovered') {
+          updated.endedAt = endedAt;
+          updated.recovery = existingRecovery
+            ? { ...existingRecovery, level: 'full' }
+            : { level: 'full' };
+        } else if (existingRecovery) {
+          updated.recovery = existingRecovery;
+        }
 
         await db.episodes.put(updated);
         await db.metadata.update('app', { lastModifiedAt: nowIso });
