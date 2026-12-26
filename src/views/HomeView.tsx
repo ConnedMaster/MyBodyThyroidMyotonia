@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { BookOpen, Plus } from 'lucide-react';
 import { SEVERITY_DISPLAY, SeverityBadge } from '../components/SeverityBadge';
 import { formatBodyRegions, type Preset } from '../domain/types';
 
@@ -8,6 +8,7 @@ interface HomeViewProps {
   canCreateDetailed: boolean;
   onCapturePreset: (presetId: string) => void;
   onCreateDetailedEpisode: () => void;
+  onCreateJournalEntry: () => void;
 }
 
 export function HomeView({
@@ -16,6 +17,7 @@ export function HomeView({
   canCreateDetailed,
   onCapturePreset,
   onCreateDetailedEpisode,
+  onCreateJournalEntry,
 }: HomeViewProps) {
   return (
     <section aria-labelledby="home-heading" className="space-y-4">
@@ -38,7 +40,11 @@ export function HomeView({
               tap Detailed Episode below.
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div
+              role="group"
+              aria-label="Quick-Capture Presets"
+              className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+            >
               {presets.map((preset) => {
                 const accent =
                   SEVERITY_DISPLAY[preset.defaultSeverity].accentClasses;
@@ -67,15 +73,26 @@ export function HomeView({
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={!canCreateDetailed}
-            onClick={onCreateDetailedEpisode}
-            className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-teal-700 bg-teal-50 px-4 text-sm font-semibold text-teal-900 transition hover:bg-teal-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 dark:border-teal-400 dark:bg-teal-950/50 dark:text-teal-200 dark:hover:bg-teal-950/80"
-          >
-            <Plus aria-hidden="true" className="h-4 w-4" />
-            Detailed Episode
-          </button>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <button
+              type="button"
+              disabled={!canCreateDetailed}
+              onClick={onCreateDetailedEpisode}
+              className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-teal-700 bg-teal-50 px-4 text-sm font-semibold text-teal-900 transition hover:bg-teal-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 dark:border-teal-400 dark:bg-teal-950/50 dark:text-teal-200 dark:hover:bg-teal-950/80"
+            >
+              <Plus aria-hidden="true" className="h-4 w-4" />
+              Detailed Episode
+            </button>
+            <button
+              type="button"
+              disabled={!canCreateDetailed}
+              onClick={onCreateJournalEntry}
+              className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-sky-700 bg-sky-50 px-4 text-sm font-semibold text-sky-900 transition hover:bg-sky-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 dark:border-sky-400 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-950/80"
+            >
+              <BookOpen aria-hidden="true" className="h-4 w-4" />
+              Journal Entry
+            </button>
+          </div>
         </>
       )}
     </section>

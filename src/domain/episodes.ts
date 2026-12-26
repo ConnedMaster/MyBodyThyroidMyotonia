@@ -88,28 +88,43 @@ export const RECOVERY_LABELS: Record<RecoveryLevel, string> = {
   full: 'Full Recovery',
 };
 
-function getEpisodeSortTime(episode: Episode): string {
-  if (episode.timeMode === 'approximate') {
-    return episode.approximateTime
-      ? APPROXIMATE_TIME_SORT_ANCHORS[episode.approximateTime]
+export interface TimedRecord {
+  date: string;
+  timeMode: TimeMode;
+  startTime?: string;
+  approximateTime?: ApproximateTime;
+  createdAt: string;
+}
+
+function getRecordSortTime(record: TimedRecord): string {
+  if (record.timeMode === 'approximate') {
+    return record.approximateTime
+      ? APPROXIMATE_TIME_SORT_ANCHORS[record.approximateTime]
       : '';
   }
-  return episode.startTime ?? '';
+  return record.startTime ?? '';
+}
+
+export function compareRecordsReverseChronological(
+  a: TimedRecord,
+  b: TimedRecord,
+): number {
+  if (a.date !== b.date) {
+    return b.date.localeCompare(a.date);
+  }
+  const timeA = getRecordSortTime(a);
+  const timeB = getRecordSortTime(b);
+  if (timeA !== timeB) {
+    return timeB.localeCompare(timeA);
+  }
+  return b.createdAt.localeCompare(a.createdAt);
 }
 
 export function compareEpisodesReverseChronological(
   a: Episode,
   b: Episode,
 ): number {
-  if (a.date !== b.date) {
-    return b.date.localeCompare(a.date);
-  }
-  const timeA = getEpisodeSortTime(a);
-  const timeB = getEpisodeSortTime(b);
-  if (timeA !== timeB) {
-    return timeB.localeCompare(timeA);
-  }
-  return b.createdAt.localeCompare(a.createdAt);
+  return compareRecordsReverseChronological(a, b);
 }
 
 export function isOvernightRange(
@@ -176,7 +191,9 @@ export function getEpisodeCardTitle(episode: Episode): string {
   return episode.presetLabel ?? 'Episode';
 }
 
-function normalizeOptionalText(value: string | undefined): string | undefined {
+export function normalizeOptionalText(
+  value: string | undefined,
+): string | undefined {
   if (!value) {
     return undefined;
   }
@@ -238,7 +255,9 @@ export function normalizeBodyRegions(
   return result;
 }
 
-function normalizeDietaryFactors(factors: DietaryFactor[]): DietaryFactor[] {
+export function normalizeDietaryFactors(
+  factors: DietaryFactor[],
+): DietaryFactor[] {
   const seen = new Set<string>();
   const result: DietaryFactor[] = [];
   for (const item of factors) {

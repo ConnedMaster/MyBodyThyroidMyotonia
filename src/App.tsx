@@ -5,12 +5,22 @@ import {
   type UndoToastItem,
 } from './components/DraftUndoToast';
 import { EpisodeEditorDialog } from './components/EpisodeEditorDialog';
+import { JournalEntryEditorDialog } from './components/JournalEntryEditorDialog';
 import { PresetEditorDialog } from './components/PresetEditorDialog';
 import { StorageErrorBanner } from './components/StorageErrorBanner';
 import { systemClock, type Clock } from './domain/clock';
-import type { EpisodeDetailsInput } from './domain/episodes';
+import {
+  compareRecordsReverseChronological,
+  type EpisodeDetailsInput,
+} from './domain/episodes';
+import type { JournalEntryInput } from './domain/journalEntries';
 import type { PresetInput } from './domain/presets';
-import type { Episode, Preset, VocabularySettings } from './domain/types';
+import type {
+  Episode,
+  JournalEntry,
+  Preset,
+  VocabularySettings,
+} from './domain/types';
 import {
   requestPersistentStorage,
   type PersistenceRequester,
@@ -48,6 +58,11 @@ type EditorState =
   | { mode: 'edit'; episode: Episode }
   | null;
 
+type JournalEditorState =
+  | { mode: 'create' }
+  | { mode: 'edit'; entry: JournalEntry }
+  | null;
+
 type PresetEditorState =
   | { mode: 'create' }
   | { mode: 'edit'; preset: Preset }
@@ -75,6 +90,7 @@ export function App({
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [presets, setPresets] = useState<Preset[]>([]);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
   const [vocabulary, setVocabulary] = useState<VocabularySettings | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [persistenceStatus, setPersistenceStatus] =
@@ -83,6 +99,11 @@ export function App({
   const [undoToast, setUndoToast] = useState<UndoToastItem | null>(null);
   const [editorState, setEditorState] = useState<EditorState>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
+  const [journalEditorState, setJournalEditorState] =
+    useState<JournalEditorState>(null);
+  const [journalEditorError, setJournalEditorError] = useState<string | null>(
+    null,
+  );
   const [presetEditorState, setPresetEditorState] =
     useState<PresetEditorState>(null);
   const [presetEditorError, setPresetEditorError] = useState<string | null>(
@@ -107,15 +128,21 @@ export function App({
     async function load() {
       try {
         await store.initialize();
-        const [loadedPresets, loadedEpisodes, loadedVocabulary] =
-          await Promise.all([
-            store.listPresets(),
-            store.listEpisodes(),
-            store.getVocabulary(),
-          ]);
+        const [
+          loadedPresets,
+          loadedEpisodes,
+          loadedJournalEntries,
+          loadedVocabulary,
+        ] = await Promise.all([
+          store.listPresets(),
+          store.listEpisodes(),
+          store.listJournalEntries(),
+          store.getVocabulary(),
+        ]);
         if (!cancelled) {
           setPresets(loadedPresets);
           setEpisodes(loadedEpisodes);
+          setJournalEntries(loadedJournalEntries);
           setVocabulary(loadedVocabulary);
         }
       } catch (error) {
@@ -260,6 +287,71 @@ export function App({
     [store],
   );
 
+  const handleOpenCreateJournalEntry = useCallback(() => {
+    setJournalEditorError(null);
+    setJournalEditorState({ mode: 'create' });
+  }, []);
+
+  const handleOpenEditJournalEntry = useCallback((entry: JournalEntry) => {
+    setJournalEditorError(null);
+    setJournalEditorState({ mode: 'edit', entry });
+  }, []);
+
+  const handleCloseJournalEditor = useCallback(() => {
+    setJournalEditorError(null);
+    setJournalEditorState(null);
+  }, []);
+
+  const handleSaveJournalEntry = useCallback(
+    async (input: JournalEntryInput) => {
+      if (!journalEditorState) {
+        return;
+      }
+      try {
+        setJournalEditorError(null);
+        let saved: JournalEntry;
+        if (journalEditorState.mode === 'create') {
+          saved = await store.createJournalEntry(input);
+          setJournalEntries((prev) =>
+            [...prev, saved].sort(compareRecordsReverseChronological),
+          );
+        } else {
+          saved = await store.updateJournalEntry(
+            journalEditorState.entry.id,
+            input,
+          );
+          setJournalEntries((prev) =>
+            prev
+              .map((item) => (item.id === saved.id ? saved : item))
+              .sort(compareRecordsReverseChronological),
+          );
+        }
+        setJournalEditorState(null);
+      } catch (error) {
+        setJournalEditorError(
+          `Could not save Journal Entry to local storage: ${describeError(error)}`,
+        );
+      }
+    },
+    [journalEditorState, store],
+  );
+
+  const handleDeleteJournalEntry = useCallback(
+    async (entryId: string) => {
+      try {
+        setJournalEditorError(null);
+        await store.deleteJournalEntry(entryId);
+        setJournalEntries((prev) => prev.filter((item) => item.id !== entryId));
+        setJournalEditorState(null);
+      } catch (error) {
+        setJournalEditorError(
+          `Could not delete Journal Entry from local storage: ${describeError(error)}`,
+        );
+      }
+    },
+    [store],
+  );
+
   const handleOpenCreatePreset = useCallback(() => {
     setPresetEditorError(null);
     setPresetEditorState({ mode: 'create' });
@@ -393,17 +485,22 @@ export function App({
               void handleCapturePreset(presetId);
             }}
             onCreateDetailedEpisode={handleOpenCreateEditor}
+            onCreateJournalEntry={handleOpenCreateJournalEntry}
           />
         )}
 
         {activeTab === 'timeline' && (
           <TimelineView
             episodes={episodes}
+            journalEntries={journalEntries}
             isLoading={isLoading}
+            canCreateJournal={Boolean(vocabulary)}
             onEditEpisode={handleOpenEditEditor}
             onMarkReviewed={(episodeId) => {
               void handleMarkReviewed(episodeId);
             }}
+            onCreateJournalEntry={handleOpenCreateJournalEntry}
+            onEditJournalEntry={handleOpenEditJournalEntry}
           />
         )}
 
@@ -456,6 +553,33 @@ export function App({
             presetEditorState.mode === 'edit' ? handleDeletePreset : undefined
           }
           onClose={handleClosePresetEditor}
+        />
+      )}
+
+      {journalEditorState && vocabulary && (
+        <JournalEntryEditorDialog
+          key={
+            journalEditorState.mode === 'create'
+              ? 'create-journal-entry'
+              : `edit-journal-${journalEditorState.entry.id}`
+          }
+          mode={journalEditorState.mode}
+          entry={
+            journalEditorState.mode === 'edit'
+              ? journalEditorState.entry
+              : undefined
+          }
+          vocabulary={vocabulary}
+          clock={clock}
+          saveError={journalEditorError}
+          onClearError={() => setJournalEditorError(null)}
+          onSave={handleSaveJournalEntry}
+          onDelete={
+            journalEditorState.mode === 'edit'
+              ? handleDeleteJournalEntry
+              : undefined
+          }
+          onClose={handleCloseJournalEditor}
         />
       )}
 

@@ -1,5 +1,5 @@
-import { Check } from 'lucide-react';
-import { useState } from 'react';
+import { BookOpen, Check } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { ProgressionBadge } from '../components/ProgressionBadge';
 import { SEVERITY_DISPLAY, SeverityBadge } from '../components/SeverityBadge';
 import {
@@ -8,55 +8,132 @@ import {
   getEpisodeCardTitle,
   RECOVERY_LABELS,
 } from '../domain/episodes';
-import { formatBodyRegions, type Episode } from '../domain/types';
+import { mergeTimelineItems } from '../domain/journalEntries';
+import {
+  formatBodyRegions,
+  type DietaryFactor,
+  type Episode,
+  type JournalEntry,
+} from '../domain/types';
 
-type TimelineFilter = 'all' | 'drafts';
+function DietaryFactorBadges({ factors }: { factors: DietaryFactor[] }) {
+  if (factors.length === 0) {
+    return null;
+  }
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {factors.map((factor) => {
+        const isHelpful = factor.valence === 'helpful';
+        return (
+          <span
+            key={`${factor.valence}-${factor.label}`}
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+              isHelpful
+                ? 'border-emerald-400 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200'
+                : 'border-orange-400 bg-orange-50 text-orange-900 dark:border-orange-700 dark:bg-orange-950/60 dark:text-orange-200'
+            }`}
+          >
+            {isHelpful ? 'Helpful' : 'Caution'}: {factor.label}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+type TimelineFilter = 'all' | 'episodes' | 'journal' | 'drafts';
 
 interface TimelineViewProps {
   episodes: Episode[];
+  journalEntries: JournalEntry[];
   isLoading: boolean;
+  canCreateJournal: boolean;
   onEditEpisode: (episode: Episode) => void;
   onMarkReviewed: (episodeId: string) => void;
+  onCreateJournalEntry: () => void;
+  onEditJournalEntry: (entry: JournalEntry) => void;
 }
 
 export function TimelineView({
   episodes,
+  journalEntries,
   isLoading,
+  canCreateJournal,
   onEditEpisode,
   onMarkReviewed,
+  onCreateJournalEntry,
+  onEditJournalEntry,
 }: TimelineViewProps) {
   const [filter, setFilter] = useState<TimelineFilter>('all');
 
-  const draftCount = episodes.filter((episode) => episode.isDraft).length;
-  const visibleEpisodes =
-    filter === 'drafts'
-      ? episodes.filter((episode) => episode.isDraft)
-      : episodes;
+  const draftCount = useMemo(
+    () => episodes.filter((episode) => episode.isDraft).length,
+    [episodes],
+  );
+  const allItems = useMemo(
+    () => mergeTimelineItems(episodes, journalEntries),
+    [episodes, journalEntries],
+  );
+  const visibleItems = useMemo(() => {
+    switch (filter) {
+      case 'episodes':
+        return allItems.filter((item) => item.kind === 'episode');
+      case 'journal':
+        return allItems.filter((item) => item.kind === 'journal');
+      case 'drafts':
+        return allItems.filter(
+          (item) => item.kind === 'episode' && item.record.isDraft,
+        );
+      default:
+        return allItems;
+    }
+  }, [allItems, filter]);
 
   const filterButtonClasses = (active: boolean) =>
-    `min-h-12 flex-1 cursor-pointer rounded-xl border px-3 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 ${
+    `min-h-12 min-w-12 cursor-pointer rounded-xl border px-2.5 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 ${
       active
         ? 'border-teal-700 bg-teal-700 text-white dark:border-teal-400 dark:bg-teal-400 dark:text-slate-950'
         : 'app-surface-card app-text-secondary hover:opacity-90'
     }`;
 
+  const emptyMessage =
+    filter === 'drafts'
+      ? 'All caught up — no Draft Episodes need details.'
+      : filter === 'episodes'
+        ? 'No Episodes recorded yet.'
+        : filter === 'journal'
+          ? 'No Journal Entries recorded yet.'
+          : 'No Episodes recorded yet. Tap a Preset on Home to capture your first Draft Episode, or add a Journal Entry.';
+
   return (
     <section aria-labelledby="timeline-heading" className="space-y-4">
-      <div>
-        <h2 id="timeline-heading" className="text-base font-semibold">
-          Timeline
-        </h2>
-        <p className="text-sm app-text-secondary">
-          Chronological record of captured Episodes. Tap an Episode to edit
-          details.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 id="timeline-heading" className="text-base font-semibold">
+            Timeline
+          </h2>
+          <p className="text-sm app-text-secondary">
+            Chronological record of Episodes and Journal Entries. Tap any card
+            to edit.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={!canCreateJournal}
+          onClick={onCreateJournalEntry}
+          className="inline-flex min-h-12 min-w-12 cursor-pointer items-center gap-1.5 rounded-xl border border-sky-700 bg-sky-50 px-3.5 text-sm font-semibold text-sky-900 transition hover:bg-sky-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 dark:border-sky-400 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-950/80"
+        >
+          <BookOpen aria-hidden="true" className="h-4 w-4" />
+          New Journal Entry
+        </button>
       </div>
 
-      {!isLoading && episodes.length > 0 && (
+      {!isLoading && allItems.length > 0 && (
         <div
           role="group"
           aria-label="Timeline filter"
-          className="flex gap-2"
+          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
         >
           <button
             type="button"
@@ -64,7 +141,23 @@ export function TimelineView({
             onClick={() => setFilter('all')}
             className={filterButtonClasses(filter === 'all')}
           >
-            All ({episodes.length})
+            All ({allItems.length})
+          </button>
+          <button
+            type="button"
+            aria-pressed={filter === 'episodes'}
+            onClick={() => setFilter('episodes')}
+            className={filterButtonClasses(filter === 'episodes')}
+          >
+            Episodes ({episodes.length})
+          </button>
+          <button
+            type="button"
+            aria-pressed={filter === 'journal'}
+            onClick={() => setFilter('journal')}
+            className={filterButtonClasses(filter === 'journal')}
+          >
+            Journal ({journalEntries.length})
           </button>
           <button
             type="button"
@@ -79,18 +172,69 @@ export function TimelineView({
 
       {isLoading ? (
         <p className="text-sm app-text-secondary">Loading timeline…</p>
-      ) : episodes.length === 0 ? (
+      ) : allItems.length === 0 || visibleItems.length === 0 ? (
         <div className="app-surface-card rounded-xl border p-5 text-sm app-text-secondary">
-          No Episodes recorded yet. Tap a Preset on Home to capture your first
-          Draft Episode.
-        </div>
-      ) : visibleEpisodes.length === 0 ? (
-        <div className="app-surface-card rounded-xl border p-5 text-sm app-text-secondary">
-          All caught up — no Draft Episodes need details.
+          {emptyMessage}
         </div>
       ) : (
         <ul className="space-y-3">
-          {visibleEpisodes.map((episode) => {
+          {visibleItems.map((item) => {
+            if (item.kind === 'journal') {
+              const entry = item.record;
+              const timing = formatEpisodeTiming(entry);
+
+              return (
+                <li
+                  key={`journal-${entry.id}`}
+                  className="app-surface-card relative overflow-hidden rounded-xl border border-l-4 border-l-sky-600 shadow-xs transition hover:bg-slate-50/70 dark:border-l-sky-400 dark:hover:bg-slate-800/40"
+                >
+                  <div className="p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <h3 className="text-base font-semibold leading-snug">
+                          <button
+                            type="button"
+                            onClick={() => onEditJournalEntry(entry)}
+                            className="cursor-pointer text-left after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
+                          >
+                            Journal Entry
+                            <span className="sr-only">
+                              {' '}
+                              — {entry.date}
+                              {timing ? `, ${timing}` : ''}
+                            </span>
+                          </button>
+                        </h3>
+                        <p className="text-xs app-text-secondary">
+                          <span>{entry.date}</span>
+                          {timing ? <span> · {timing}</span> : null}
+                        </p>
+                      </div>
+
+                      <span className="inline-flex items-center gap-1 rounded-full border border-sky-400 bg-sky-100 px-2.5 py-0.5 text-xs font-semibold text-sky-950 dark:border-sky-700 dark:bg-sky-950/70 dark:text-sky-200">
+                        <BookOpen aria-hidden="true" className="h-3.5 w-3.5" />
+                        Journal
+                      </span>
+                    </div>
+
+                    <p className="mt-2 whitespace-pre-line break-words text-sm">
+                      {entry.content}
+                    </p>
+
+                    <DietaryFactorBadges factors={entry.dietaryFactors} />
+
+                    {entry.foodNotes && (
+                      <p className="mt-1.5 text-xs app-text-secondary">
+                        <span className="font-medium">Dietary notes:</span>{' '}
+                        {entry.foodNotes}
+                      </p>
+                    )}
+                  </div>
+                </li>
+              );
+            }
+
+            const episode = item.record;
             const accent = SEVERITY_DISPLAY[episode.severity].accentClasses;
             const regions = formatBodyRegions(episode.bodyRegions);
             const heading = getEpisodeCardTitle(episode);
@@ -110,7 +254,7 @@ export function TimelineView({
 
             return (
               <li
-                key={episode.id}
+                key={`episode-${episode.id}`}
                 className={`app-surface-card relative overflow-hidden rounded-xl border border-l-4 ${accent} shadow-xs transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40`}
               >
                 <div className="p-4">
@@ -168,25 +312,7 @@ export function TimelineView({
                     </p>
                   )}
 
-                  {episode.dietaryFactors.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {episode.dietaryFactors.map((factor) => {
-                        const isHelpful = factor.valence === 'helpful';
-                        return (
-                          <span
-                            key={`${factor.valence}-${factor.label}`}
-                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                              isHelpful
-                                ? 'border-emerald-400 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200'
-                                : 'border-orange-400 bg-orange-50 text-orange-900 dark:border-orange-700 dark:bg-orange-950/60 dark:text-orange-200'
-                            }`}
-                          >
-                            {isHelpful ? 'Helpful' : 'Caution'}: {factor.label}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <DietaryFactorBadges factors={episode.dietaryFactors} />
 
                   {episode.recovery && (
                     <p className="mt-1.5 text-sm app-text-secondary">

@@ -67,8 +67,9 @@ export function SettingsVocabularySection({
       <div>
         <h3 className="text-sm font-semibold">Custom Vocabularies</h3>
         <p className="text-xs app-text-secondary">
-          Add or remove options used across Episode and Preset editors. Removing
-          an item never alters previously recorded Episodes.
+          Add or remove options used across Episode, Journal Entry, and Preset
+          editors. Removing an item never alters previously recorded Episodes or
+          Journal Entries.
         </p>
       </div>
 

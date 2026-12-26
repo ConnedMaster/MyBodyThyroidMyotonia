@@ -14,6 +14,8 @@ export type Progression =
 
 export type TimeMode = 'exact' | 'range' | 'approximate';
 
+export type JournalTimeMode = 'exact' | 'approximate';
+
 export type ApproximateTime =
   | 'early_morning'
   | 'morning'
@@ -85,6 +87,19 @@ export interface Episode {
   recovery?: Recovery;
   rescueMedications: RescueMedication[];
   notes?: string;
+}
+
+export interface JournalEntry {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  date: string;
+  timeMode: JournalTimeMode;
+  startTime?: string;
+  approximateTime?: ApproximateTime;
+  dietaryFactors: DietaryFactor[];
+  foodNotes?: string;
+  content: string;
 }
 
 export interface Preset {

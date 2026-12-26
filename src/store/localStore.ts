@@ -8,9 +8,14 @@ import {
 import { STARTER_PRESETS, STARTER_VOCABULARY } from '../domain/defaults';
 import {
   compareEpisodesReverseChronological,
+  compareRecordsReverseChronological,
   normalizeEpisodeDetailsInput,
   type EpisodeDetailsInput,
 } from '../domain/episodes';
+import {
+  normalizeJournalEntryInput,
+  type JournalEntryInput,
+} from '../domain/journalEntries';
 import { normalizePresetInput, type PresetInput } from '../domain/presets';
 import type {
   AppMetadata,
@@ -19,6 +24,7 @@ import type {
   Environment,
   Episode,
   EpisodeBodyRegion,
+  JournalEntry,
   Preset,
   Recovery,
   VocabularySettings,
@@ -26,6 +32,7 @@ import type {
 
 class TrackerDatabase extends Dexie {
   episodes!: EntityTable<Episode, 'id'>;
+  journalEntries!: EntityTable<JournalEntry, 'id'>;
   presets!: EntityTable<Preset, 'id'>;
   bodyProfile!: EntityTable<BodyProfileEntry, 'id'>;
   vocabulary!: EntityTable<VocabularySettings, 'id'>;
@@ -40,6 +47,9 @@ class TrackerDatabase extends Dexie {
       vocabulary: 'id',
       metadata: 'id',
     });
+    this.version(2).stores({
+      journalEntries: 'id, date, createdAt',
+    });
   }
 }
 
@@ -47,6 +57,7 @@ export interface LocalStore {
   initialize(): Promise<void>;
   listPresets(): Promise<Preset[]>;
   listEpisodes(): Promise<Episode[]>;
+  listJournalEntries(): Promise<JournalEntry[]>;
   listBodyProfile(): Promise<BodyProfileEntry[]>;
   getVocabulary(): Promise<VocabularySettings>;
   createDraftFromPreset(presetId: string): Promise<Episode>;
@@ -57,6 +68,12 @@ export interface LocalStore {
   ): Promise<Episode>;
   markEpisodeReviewed(episodeId: string): Promise<Episode>;
   deleteEpisode(episodeId: string): Promise<void>;
+  createJournalEntry(input: JournalEntryInput): Promise<JournalEntry>;
+  updateJournalEntry(
+    entryId: string,
+    input: JournalEntryInput,
+  ): Promise<JournalEntry>;
+  deleteJournalEntry(entryId: string): Promise<void>;
   createPreset(input: PresetInput): Promise<Preset>;
   updatePreset(presetId: string, input: PresetInput): Promise<Preset>;
   reorderPresets(orderedIds: string[]): Promise<Preset[]>;
@@ -187,6 +204,34 @@ function cloneNormalizedDetails(
   return cloned;
 }
 
+function buildJournalEntryRecord(
+  id: string,
+  createdAt: string,
+  updatedAt: string,
+  input: JournalEntryInput,
+): JournalEntry {
+  const normalized = normalizeJournalEntryInput(input);
+  const entry: JournalEntry = {
+    id,
+    createdAt,
+    updatedAt,
+    date: normalized.date,
+    timeMode: normalized.timeMode,
+    dietaryFactors: cloneDietaryFactors(normalized.dietaryFactors),
+    content: normalized.content,
+  };
+  if (normalized.startTime !== undefined) {
+    entry.startTime = normalized.startTime;
+  }
+  if (normalized.approximateTime !== undefined) {
+    entry.approximateTime = normalized.approximateTime;
+  }
+  if (normalized.foodNotes !== undefined) {
+    entry.foodNotes = normalized.foodNotes;
+  }
+  return entry;
+}
+
 export function createLocalStore(
   options: CreateLocalStoreOptions = {},
 ): LocalStore {
@@ -225,6 +270,11 @@ export function createLocalStore(
     async listEpisodes(): Promise<Episode[]> {
       const episodes = await db.episodes.toArray();
       return episodes.sort(compareEpisodesReverseChronological);
+    },
+
+    async listJournalEntries(): Promise<JournalEntry[]> {
+      const entries = await db.journalEntries.toArray();
+      return entries.sort(compareRecordsReverseChronological);
     },
 
     async listBodyProfile(): Promise<BodyProfileEntry[]> {
@@ -364,6 +414,64 @@ export function createLocalStore(
           lastModifiedAt: clock.now().toISOString(),
         });
       });
+    },
+
+    async createJournalEntry(input: JournalEntryInput): Promise<JournalEntry> {
+      return db.transaction(
+        'rw',
+        [db.journalEntries, db.metadata],
+        async () => {
+          const nowIso = clock.now().toISOString();
+          const entry = buildJournalEntryRecord(
+            generateId(),
+            nowIso,
+            nowIso,
+            input,
+          );
+          await db.journalEntries.add(entry);
+          await db.metadata.update('app', { lastModifiedAt: nowIso });
+          return entry;
+        },
+      );
+    },
+
+    async updateJournalEntry(
+      entryId: string,
+      input: JournalEntryInput,
+    ): Promise<JournalEntry> {
+      return db.transaction(
+        'rw',
+        [db.journalEntries, db.metadata],
+        async () => {
+          const existing = await db.journalEntries.get(entryId);
+          if (!existing) {
+            throw new Error(`Journal Entry "${entryId}" was not found.`);
+          }
+          const nowIso = clock.now().toISOString();
+          const updated = buildJournalEntryRecord(
+            existing.id,
+            existing.createdAt,
+            nowIso,
+            input,
+          );
+          await db.journalEntries.put(updated);
+          await db.metadata.update('app', { lastModifiedAt: nowIso });
+          return updated;
+        },
+      );
+    },
+
+    async deleteJournalEntry(entryId: string): Promise<void> {
+      await db.transaction(
+        'rw',
+        [db.journalEntries, db.metadata],
+        async () => {
+          await db.journalEntries.delete(entryId);
+          await db.metadata.update('app', {
+            lastModifiedAt: clock.now().toISOString(),
+          });
+        },
+      );
     },
 
     async createPreset(input: PresetInput): Promise<Preset> {

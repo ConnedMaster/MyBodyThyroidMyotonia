@@ -145,9 +145,9 @@ describe('Editable Presets & custom vocabulary management (#5)', () => {
 
     // Switch to Home and tap the newly created Preset
     await openTab(user, /home/i);
-    const homePresetButtons = screen
-      .getAllByRole('button')
-      .filter((btn) => !btn.closest('nav') && btn.textContent !== 'Detailed Episode');
+    const homePresetButtons = within(
+      screen.getByRole('group', { name: /quick-capture presets/i }),
+    ).getAllByRole('button');
     expect(homePresetButtons.map((btn) => btn.textContent)).toEqual([
       expect.stringMatching(/severe weakness: arms \+ legs/i),
       expect.stringMatching(/weakened legs/i),
