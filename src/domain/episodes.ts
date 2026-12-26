@@ -184,20 +184,37 @@ function normalizeOptionalText(value: string | undefined): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function normalizeStringList(values: string[]): string[] {
+export function mergeUniqueCaseInsensitive(
+  base: string[],
+  extra: string[],
+): string[] {
+  const seen = new Set(base.map((item) => item.toLowerCase()));
+  const merged = [...base];
+  for (const item of extra) {
+    const key = item.toLowerCase();
+    if (item && !seen.has(key)) {
+      seen.add(key);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+export function normalizeStringList(values: string[]): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const raw of values) {
     const trimmed = raw.trim();
-    if (trimmed.length > 0 && !seen.has(trimmed)) {
-      seen.add(trimmed);
+    const key = trimmed.toLowerCase();
+    if (trimmed.length > 0 && !seen.has(key)) {
+      seen.add(key);
       result.push(trimmed);
     }
   }
   return result;
 }
 
-function normalizeBodyRegions(
+export function normalizeBodyRegions(
   regions: EpisodeBodyRegion[],
 ): EpisodeBodyRegion[] {
   const seen = new Set<string>();
@@ -239,7 +256,7 @@ function normalizeDietaryFactors(factors: DietaryFactor[]): DietaryFactor[] {
   return result;
 }
 
-function normalizeEnvironment(
+export function normalizeEnvironment(
   environment: Environment | undefined,
 ): Environment | undefined {
   if (!environment) {

@@ -5,9 +5,11 @@ import {
   type UndoToastItem,
 } from './components/DraftUndoToast';
 import { EpisodeEditorDialog } from './components/EpisodeEditorDialog';
+import { PresetEditorDialog } from './components/PresetEditorDialog';
 import { StorageErrorBanner } from './components/StorageErrorBanner';
 import { systemClock, type Clock } from './domain/clock';
 import type { EpisodeDetailsInput } from './domain/episodes';
+import type { PresetInput } from './domain/presets';
 import type { Episode, Preset, VocabularySettings } from './domain/types';
 import {
   requestPersistentStorage,
@@ -46,6 +48,11 @@ type EditorState =
   | { mode: 'edit'; episode: Episode }
   | null;
 
+type PresetEditorState =
+  | { mode: 'create' }
+  | { mode: 'edit'; preset: Preset }
+  | null;
+
 export interface AppProps {
   store?: LocalStore;
   clock?: Clock;
@@ -76,6 +83,11 @@ export function App({
   const [undoToast, setUndoToast] = useState<UndoToastItem | null>(null);
   const [editorState, setEditorState] = useState<EditorState>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
+  const [presetEditorState, setPresetEditorState] =
+    useState<PresetEditorState>(null);
+  const [presetEditorError, setPresetEditorError] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -248,6 +260,109 @@ export function App({
     [store],
   );
 
+  const handleOpenCreatePreset = useCallback(() => {
+    setPresetEditorError(null);
+    setPresetEditorState({ mode: 'create' });
+  }, []);
+
+  const handleOpenEditPreset = useCallback((preset: Preset) => {
+    setPresetEditorError(null);
+    setPresetEditorState({ mode: 'edit', preset });
+  }, []);
+
+  const handleClosePresetEditor = useCallback(() => {
+    setPresetEditorError(null);
+    setPresetEditorState(null);
+  }, []);
+
+  const handleSavePreset = useCallback(
+    async (input: PresetInput) => {
+      if (!presetEditorState) {
+        return;
+      }
+      try {
+        setPresetEditorError(null);
+        let saved: Preset;
+        if (presetEditorState.mode === 'create') {
+          saved = await store.createPreset(input);
+          setPresets((prev) =>
+            [...prev, saved].sort((a, b) => a.order - b.order),
+          );
+        } else {
+          saved = await store.updatePreset(presetEditorState.preset.id, input);
+          setPresets((prev) =>
+            prev
+              .map((item) => (item.id === saved.id ? saved : item))
+              .sort((a, b) => a.order - b.order),
+          );
+        }
+        setPresetEditorState(null);
+      } catch (error) {
+        setPresetEditorError(
+          `Could not save Preset to local storage: ${describeError(error)}`,
+        );
+      }
+    },
+    [presetEditorState, store],
+  );
+
+  const handleDeletePreset = useCallback(
+    async (presetId: string) => {
+      try {
+        setPresetEditorError(null);
+        setStorageError(null);
+        await store.deletePreset(presetId);
+        const updatedPresets = await store.listPresets();
+        setPresets(updatedPresets);
+        setPresetEditorState((current) =>
+          current?.mode === 'edit' && current.preset.id === presetId
+            ? null
+            : current,
+        );
+      } catch (error) {
+        const message = `Could not delete Preset from local storage: ${describeError(error)}`;
+        if (presetEditorState) {
+          setPresetEditorError(message);
+        } else {
+          setStorageError(message);
+        }
+      }
+    },
+    [presetEditorState, store],
+  );
+
+  const handleReorderPresets = useCallback(
+    async (orderedIds: string[]) => {
+      try {
+        setStorageError(null);
+        const updatedPresets = await store.reorderPresets(orderedIds);
+        setPresets(updatedPresets);
+      } catch (error) {
+        setStorageError(
+          `Could not reorder Presets in local storage: ${describeError(error)}`,
+        );
+      }
+    },
+    [store],
+  );
+
+  const handleUpdateVocabulary = useCallback(
+    async (next: VocabularySettings): Promise<boolean> => {
+      try {
+        setStorageError(null);
+        const saved = await store.updateVocabulary(next);
+        setVocabulary(saved);
+        return true;
+      } catch (error) {
+        setStorageError(
+          `Could not save vocabulary settings: ${describeError(error)}`,
+        );
+        return false;
+      }
+    },
+    [store],
+  );
+
   return (
     <div className="min-h-dvh flex flex-col">
       <header className="sticky top-0 z-10 border-b app-surface-card px-4 py-3">
@@ -305,9 +420,44 @@ export function App({
         )}
 
         {activeTab === 'settings' && (
-          <SettingsView persistenceStatus={persistenceStatus} />
+          <SettingsView
+            persistenceStatus={persistenceStatus}
+            presets={presets}
+            vocabulary={vocabulary}
+            onCreatePreset={handleOpenCreatePreset}
+            onEditPreset={handleOpenEditPreset}
+            onReorderPresets={handleReorderPresets}
+            onDeletePreset={(presetId) => {
+              void handleDeletePreset(presetId);
+            }}
+            onUpdateVocabulary={handleUpdateVocabulary}
+          />
         )}
       </main>
+
+      {presetEditorState && vocabulary && (
+        <PresetEditorDialog
+          key={
+            presetEditorState.mode === 'create'
+              ? 'create-preset'
+              : `edit-preset-${presetEditorState.preset.id}`
+          }
+          mode={presetEditorState.mode}
+          preset={
+            presetEditorState.mode === 'edit'
+              ? presetEditorState.preset
+              : undefined
+          }
+          vocabulary={vocabulary}
+          saveError={presetEditorError}
+          onClearError={() => setPresetEditorError(null)}
+          onSave={handleSavePreset}
+          onDelete={
+            presetEditorState.mode === 'edit' ? handleDeletePreset : undefined
+          }
+          onClose={handleClosePresetEditor}
+        />
+      )}
 
       {editorState && vocabulary && (
         <EpisodeEditorDialog

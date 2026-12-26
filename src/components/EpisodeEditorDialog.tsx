@@ -7,6 +7,7 @@ import {
   createDefaultEpisodeDetails,
   createEpisodeDetailsFromEpisode,
   isOvernightRange,
+  mergeUniqueCaseInsensitive,
   normalizeEpisodeDetailsInput,
   PROGRESSION_ORDER,
   RECOVERY_LABELS,
@@ -46,19 +47,6 @@ interface EpisodeEditorDialogProps {
   onSave: (input: EpisodeDetailsInput) => Promise<void>;
   onDelete?: (episodeId: string) => Promise<void>;
   onClose: () => void;
-}
-
-function mergeUnique(base: string[], extra: string[]): string[] {
-  const seen = new Set(base.map((item) => item.toLowerCase()));
-  const merged = [...base];
-  for (const item of extra) {
-    const key = item.toLowerCase();
-    if (item && !seen.has(key)) {
-      seen.add(key);
-      merged.push(item);
-    }
-  }
-  return merged;
 }
 
 export function EpisodeEditorDialog({
@@ -156,22 +144,25 @@ export function EpisodeEditorDialog({
     }
   };
 
-  const regionOptions = mergeUnique(
+  const regionOptions = mergeUniqueCaseInsensitive(
     vocabulary.bodyRegions,
     details.bodyRegions.map((item) => item.region),
   );
-  const triggerOptions = mergeUnique(vocabulary.triggers, details.triggers);
-  const impactOptions = mergeUnique(
+  const triggerOptions = mergeUniqueCaseInsensitive(
+    vocabulary.triggers,
+    details.triggers,
+  );
+  const impactOptions = mergeUniqueCaseInsensitive(
     vocabulary.functionalImpacts,
     details.functionalImpacts,
   );
-  const helpfulDietOptions = mergeUnique(
+  const helpfulDietOptions = mergeUniqueCaseInsensitive(
     vocabulary.helpfulDietaryFactors,
     details.dietaryFactors
       .filter((item) => item.valence === 'helpful')
       .map((item) => item.label),
   );
-  const cautionDietOptions = mergeUnique(
+  const cautionDietOptions = mergeUniqueCaseInsensitive(
     vocabulary.cautionDietaryFactors,
     details.dietaryFactors
       .filter((item) => item.valence === 'caution')

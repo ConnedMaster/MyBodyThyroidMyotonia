@@ -1,3 +1,4 @@
+import { mergeUniqueCaseInsensitive } from '../domain/episodes';
 import type { Environment } from '../domain/types';
 
 interface EnvironmentPickerProps {
@@ -7,18 +8,6 @@ interface EnvironmentPickerProps {
   exposures: string[];
   value: Environment | undefined;
   onChange: (next: Environment | undefined) => void;
-}
-
-function mergeOptions(options: string[], active: string[]): string[] {
-  const seen = new Set(options);
-  const merged = [...options];
-  for (const item of active) {
-    if (item && !seen.has(item)) {
-      seen.add(item);
-      merged.push(item);
-    }
-  }
-  return merged;
 }
 
 export function EnvironmentPicker({
@@ -33,8 +22,14 @@ export function EnvironmentPicker({
   const currentExposures = value?.exposures ?? [];
   const currentDetail = value?.detail ?? '';
 
-  const placeOptions = mergeOptions(places, currentPlace ? [currentPlace] : []);
-  const exposureOptions = mergeOptions(exposures, currentExposures);
+  const placeOptions = mergeUniqueCaseInsensitive(
+    places,
+    currentPlace ? [currentPlace] : [],
+  );
+  const exposureOptions = mergeUniqueCaseInsensitive(
+    exposures,
+    currentExposures,
+  );
 
   const emit = (next: Environment) => {
     const hasContent =

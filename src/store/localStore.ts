@@ -11,6 +11,7 @@ import {
   normalizeEpisodeDetailsInput,
   type EpisodeDetailsInput,
 } from '../domain/episodes';
+import { normalizePresetInput, type PresetInput } from '../domain/presets';
 import type {
   AppMetadata,
   BodyProfileEntry,
@@ -56,6 +57,11 @@ export interface LocalStore {
   ): Promise<Episode>;
   markEpisodeReviewed(episodeId: string): Promise<Episode>;
   deleteEpisode(episodeId: string): Promise<void>;
+  createPreset(input: PresetInput): Promise<Preset>;
+  updatePreset(presetId: string, input: PresetInput): Promise<Preset>;
+  reorderPresets(orderedIds: string[]): Promise<Preset[]>;
+  deletePreset(presetId: string): Promise<void>;
+  updateVocabulary(vocabulary: VocabularySettings): Promise<VocabularySettings>;
   destroy(): Promise<void>;
 }
 
@@ -75,10 +81,16 @@ function cloneEnvironment(
   if (!environment) {
     return undefined;
   }
-  return {
-    ...environment,
+  const cloned: Environment = {
     exposures: [...environment.exposures],
   };
+  if (environment.place !== undefined) {
+    cloned.place = environment.place;
+  }
+  if (environment.detail !== undefined) {
+    cloned.detail = environment.detail;
+  }
+  return cloned;
 }
 
 function cloneDietaryFactors(factors: DietaryFactor[]): DietaryFactor[] {
@@ -100,13 +112,44 @@ function cloneRecovery(recovery: Recovery | undefined): Recovery | undefined {
   return cloned;
 }
 
-function clonePreset(preset: Preset): Preset {
-  return {
-    ...preset,
-    defaultBodyRegions: cloneBodyRegions(preset.defaultBodyRegions),
-    defaultTriggers: [...preset.defaultTriggers],
-    defaultEnvironment: cloneEnvironment(preset.defaultEnvironment),
+function assemblePresetRecord(
+  id: string,
+  order: number,
+  source: PresetInput,
+): Preset {
+  const preset: Preset = {
+    id,
+    order,
+    label: source.label,
+    defaultSeverity: source.defaultSeverity,
+    defaultProgression: source.defaultProgression,
+    defaultDurationMode: source.defaultDurationMode,
+    defaultBodyRegions: cloneBodyRegions(source.defaultBodyRegions),
+    defaultTriggers: [...source.defaultTriggers],
   };
+  if (source.defaultDurationLabel !== undefined) {
+    preset.defaultDurationLabel = source.defaultDurationLabel;
+  }
+  const environment = cloneEnvironment(source.defaultEnvironment);
+  if (environment) {
+    preset.defaultEnvironment = environment;
+  }
+  if (source.defaultRecoveryLevel !== undefined) {
+    preset.defaultRecoveryLevel = source.defaultRecoveryLevel;
+  }
+  return preset;
+}
+
+function clonePreset(preset: Preset): Preset {
+  return assemblePresetRecord(preset.id, preset.order, preset);
+}
+
+function buildPresetRecord(
+  id: string,
+  order: number,
+  input: PresetInput,
+): Preset {
+  return assemblePresetRecord(id, order, normalizePresetInput(input));
 }
 
 function cloneVocabulary(vocab: VocabularySettings): VocabularySettings {
@@ -215,20 +258,25 @@ export function createLocalStore(
           timeMode: 'exact',
           startTime: formatTimeHHMM(now),
           durationMode: preset.defaultDurationMode,
-          durationLabel: preset.defaultDurationLabel,
           isOngoing: preset.defaultDurationMode === 'ongoing',
           severity: preset.defaultSeverity,
           progression: preset.defaultProgression,
           bodyRegions: cloneBodyRegions(preset.defaultBodyRegions),
-          environment: cloneEnvironment(preset.defaultEnvironment),
           triggers: [...preset.defaultTriggers],
           functionalImpacts: [],
           dietaryFactors: [],
-          recovery: preset.defaultRecoveryLevel
-            ? { level: preset.defaultRecoveryLevel }
-            : undefined,
           rescueMedications: [],
         };
+        if (preset.defaultDurationLabel !== undefined) {
+          draft.durationLabel = preset.defaultDurationLabel;
+        }
+        const environment = cloneEnvironment(preset.defaultEnvironment);
+        if (environment) {
+          draft.environment = environment;
+        }
+        if (preset.defaultRecoveryLevel !== undefined) {
+          draft.recovery = { level: preset.defaultRecoveryLevel };
+        }
 
         await db.episodes.add(draft);
         await db.metadata.update('app', { lastModifiedAt: nowIso });
@@ -315,6 +363,99 @@ export function createLocalStore(
         await db.metadata.update('app', {
           lastModifiedAt: clock.now().toISOString(),
         });
+      });
+    },
+
+    async createPreset(input: PresetInput): Promise<Preset> {
+      return db.transaction('rw', [db.presets, db.metadata], async () => {
+        const existing = await db.presets.toArray();
+        const maxOrder = existing.reduce(
+          (max, item) => (item.order > max ? item.order : max),
+          -1,
+        );
+        const preset = buildPresetRecord(generateId(), maxOrder + 1, input);
+        await db.presets.add(preset);
+        await db.metadata.update('app', {
+          lastModifiedAt: clock.now().toISOString(),
+        });
+        return preset;
+      });
+    },
+
+    async updatePreset(presetId: string, input: PresetInput): Promise<Preset> {
+      return db.transaction('rw', [db.presets, db.metadata], async () => {
+        const existing = await db.presets.get(presetId);
+        if (!existing) {
+          throw new Error(`Preset "${presetId}" was not found.`);
+        }
+        const updated = buildPresetRecord(existing.id, existing.order, input);
+        await db.presets.put(updated);
+        await db.metadata.update('app', {
+          lastModifiedAt: clock.now().toISOString(),
+        });
+        return updated;
+      });
+    },
+
+    async reorderPresets(orderedIds: string[]): Promise<Preset[]> {
+      return db.transaction('rw', [db.presets, db.metadata], async () => {
+        const existing = await db.presets.orderBy('order').toArray();
+        const byId = new Map(existing.map((preset) => [preset.id, preset]));
+        const ordered: Preset[] = [];
+        const seen = new Set<string>();
+
+        for (const id of orderedIds) {
+          const found = byId.get(id);
+          if (found && !seen.has(id)) {
+            seen.add(id);
+            ordered.push(found);
+          }
+        }
+        for (const preset of existing) {
+          if (!seen.has(preset.id)) {
+            ordered.push(preset);
+          }
+        }
+
+        const reindexed = ordered.map((preset, index) => ({
+          ...clonePreset(preset),
+          order: index,
+        }));
+        await db.presets.bulkPut(reindexed);
+        await db.metadata.update('app', {
+          lastModifiedAt: clock.now().toISOString(),
+        });
+        return reindexed;
+      });
+    },
+
+    async deletePreset(presetId: string): Promise<void> {
+      await db.transaction('rw', [db.presets, db.metadata], async () => {
+        await db.presets.delete(presetId);
+        const remaining = await db.presets.orderBy('order').toArray();
+        const reindexed = remaining.map((preset, index) => ({
+          ...clonePreset(preset),
+          order: index,
+        }));
+        if (reindexed.length > 0) {
+          await db.presets.bulkPut(reindexed);
+        }
+        await db.metadata.update('app', {
+          lastModifiedAt: clock.now().toISOString(),
+        });
+      });
+    },
+
+    async updateVocabulary(
+      vocabulary: VocabularySettings,
+    ): Promise<VocabularySettings> {
+      return db.transaction('rw', [db.vocabulary, db.metadata], async () => {
+        const cloned = cloneVocabulary(vocabulary);
+        await db.vocabulary.put(cloned);
+        await db.metadata.update('app', {
+          lastModifiedAt: clock.now().toISOString(),
+        });
+        return cloned;
       });
     },
 

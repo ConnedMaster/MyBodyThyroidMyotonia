@@ -1,8 +1,18 @@
 import { ShieldCheck, Smartphone } from 'lucide-react';
+import { SettingsPresetsSection } from '../components/SettingsPresetsSection';
+import { SettingsVocabularySection } from '../components/SettingsVocabularySection';
+import type { Preset, VocabularySettings } from '../domain/types';
 import type { PersistenceStatus } from '../platform/storagePersistence';
 
 interface SettingsViewProps {
   persistenceStatus: PersistenceStatus;
+  presets: Preset[];
+  vocabulary: VocabularySettings | null;
+  onCreatePreset: () => void;
+  onEditPreset: (preset: Preset) => void;
+  onReorderPresets: (orderedIds: string[]) => Promise<void>;
+  onDeletePreset: (presetId: string) => void;
+  onUpdateVocabulary: (next: VocabularySettings) => Promise<boolean>;
 }
 
 const PERSISTENCE_DISPLAY: Record<
@@ -30,7 +40,16 @@ const PERSISTENCE_DISPLAY: Record<
   },
 };
 
-export function SettingsView({ persistenceStatus }: SettingsViewProps) {
+export function SettingsView({
+  persistenceStatus,
+  presets,
+  vocabulary,
+  onCreatePreset,
+  onEditPreset,
+  onReorderPresets,
+  onDeletePreset,
+  onUpdateVocabulary,
+}: SettingsViewProps) {
   const statusCopy = PERSISTENCE_DISPLAY[persistenceStatus];
 
   return (
@@ -43,6 +62,20 @@ export function SettingsView({ persistenceStatus }: SettingsViewProps) {
           100% local-only storage — zero accounts, servers, or telemetry.
         </p>
       </div>
+
+      <SettingsPresetsSection
+        presets={presets}
+        disabled={!vocabulary}
+        onCreatePreset={onCreatePreset}
+        onEditPreset={onEditPreset}
+        onReorderPresets={onReorderPresets}
+        onDeletePreset={onDeletePreset}
+      />
+
+      <SettingsVocabularySection
+        vocabulary={vocabulary}
+        onUpdateVocabulary={onUpdateVocabulary}
+      />
 
       <article className="app-surface-card space-y-2 rounded-xl border p-4 shadow-xs">
         <div className="flex items-center gap-2">
